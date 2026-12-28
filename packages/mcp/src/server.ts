@@ -460,7 +460,7 @@ export function createMcpServer(opts: PilotfishMcpOptions = {}): PilotfishMcp {
       o = after;
     }
     if (o.neverAutomate) return withNote(r, `STOP: ${session.scrubReply(o.host)} shows a bot check, and this site is never automated past one (ticket sellers: the US BOTS Act; UIDAI: the Aadhaar Act). Do not continue on it; tell the user.`);
-    if (o.category === "hard_block" || o.needs === "none_possible") return withNote(r, `BLOCKED: ${session.scrubReply(forWindow(o.message).replace(/\s*A person cannot fix this from the live view\./, ""))} A person cannot fix this from the browser window: try another way (another page or site), or tell the user.`);
+    if (o.category === "hard_block" || o.needs === "none_possible") return withNote(r, `BLOCKED: ${session.scrubReply(forWindow(o.message).replace(/\s*It may let pilotfish in later, or another site may have this\./, ""))} A person cannot fix this from the browser window: try another way (another page or site), or tell the user.`);
     if (canElicit() && !(byHand(o) && config.headless)) {
       const answer = await mcp.server
         .elicitInput(

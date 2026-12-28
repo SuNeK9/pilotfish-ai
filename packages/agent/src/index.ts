@@ -17,7 +17,7 @@ export type { CommitKind, FieldCheck, FieldModel, PageFacts, PersonWords, Precom
 export { SYSTEM_PROMPT, SYSTEM_PROMPT_FAST } from "./prompt.js";
 export { TabManager } from "./tabs.js";
 export type { InterventionContext, InterventionRequest, InterventionResponse, InterruptionCleared, SignupDetails, SiteInterruptions, ChallengeSolveRequest, ChallengeSolveOutcome, PreparedSolve, SolveChallenge } from "./interventions.js";
-export { hostMatches, InterruptionStats, isPuzzle, neverAutomate, NEVER_AUTOMATE_HOSTS } from "./interventions.js";
+export { BLOCK_CHOICES, hostMatches, InterruptionStats, isPuzzle, neverAutomate, NEVER_AUTOMATE_HOSTS } from "./interventions.js";
 export type { CodeLoginResponse, SignInHowResponse } from "./interventions.js";
 export {
   FORM_WAYS,

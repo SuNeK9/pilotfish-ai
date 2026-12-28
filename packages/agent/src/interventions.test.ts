@@ -45,6 +45,16 @@ describe("a code question says how to get the code (4 Dec)", () => {
   });
 });
 
+describe("a site that refuses the run outright", () => {
+  it("says what is left to the person, and never offers the live view for it", () => {
+    const m = describeInterruption(hit("hard_block", ["block page"], "akamai"), "shop.test");
+    expect(m).toBe("shop.test refused automated access (akamai). It may let pilotfish in later, or another site may have this.");
+    expect(m).not.toMatch(/live view/);
+    // A country block has its own answer: another country's IP.
+    expect(describeInterruption(hit("hard_block", ["451"], "geo"), "shop.test")).toMatch(/Another country's IP/);
+  });
+});
+
 describe("hand-off messages for sign-in steps no hosted browser can finish", () => {
   const passkey = describeInterruption(hit("passkey", ["passkey"]), "login.example.com");
 

@@ -331,6 +331,9 @@ export function retryAfterMs(input: InterruptInput | null | undefined, now = Dat
 /** Vendors whose check is a hold, a click or a wall that waits, not a puzzle to solve by hand. */
 const NOT_PUZZLE = /^(human|cloudflare|datadome|akamai|kasada|imperva|vercel)$/;
 
+/** What is left to the person when a site refuses the run outright: nothing in the live view gets past it. */
+export const BLOCK_CHOICES = "It may let pilotfish in later, or another site may have this.";
+
 /**
  * A CAPTCHA the person solves by hand in seconds (a picture puzzle, a grid, characters to type), as opposed to a
  * hold, a checkbox wall or a page that clears by itself: what the person is asked to do is said as that, never as a
@@ -366,7 +369,7 @@ export function describeInterruption(i: Interruption, host: string): string {
       return `${host} asks for a username and password (HTTP authentication).`;
     case "hard_block":
       if (i.vendor === "geo") return `${host} is not available from the country this task browsed from. Another country's IP may reach it.`;
-      return `${host} refused automated access${who}. A person cannot fix this from the live view.`;
+      return `${host} refused automated access${who}. ${BLOCK_CHOICES}`;
     default:
       return `${host} needs your help (${i.category}).`;
   }

@@ -520,7 +520,7 @@ itself once it is paid.
 ## Pricing
 
 Pay as you go from the organization's prepaid credit: browser time at $0.05 per browser-hour (billed in whole minutes),
-residential traffic at $4 per GB, models at their token price plus 20%, and CAPTCHAs per solve. Each task shows its
+residential traffic at $0.90 per GB, models at their token price plus 20%, and CAPTCHAs per solve. Each task shows its
 cost as it runs. Full prices: [pilotfish.gai.ventures/pricing](https://pilotfish.gai.ventures/pricing). For volume
 pricing or your own proxies, [talk to us](https://pilotfish.gai.ventures/contact).
 
