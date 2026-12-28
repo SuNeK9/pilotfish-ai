@@ -428,7 +428,7 @@ class SavedTasks:
         self._c.request("DELETE", f"/saved-tasks/{enc(id)}")
 
     def run(self, id: str, changes: Optional[Mapping[str, Any]] = None, **fields: Any) -> Task:
-        """Run it, with changes for this run only (``extraInstructions``, ``startUrl``, ``region``, ``sites``,
+        """Run it, with changes for this run only (``extraInstructions``, ``startUrl``, ``region``, ``ip``, ``sites``,
         ``solve``, ``outputSchema``, and the other settings the API takes)."""
         return self._c.request("POST", f"/saved-tasks/{enc(id)}/run", _core.body(changes, fields))
 

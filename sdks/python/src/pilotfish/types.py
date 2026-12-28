@@ -43,6 +43,9 @@ class TaskRequest(TypedDict, total=False):
     maxSteps: int
     timeoutMs: int
     region: str
+    #: The IP to browse from: "default", "custom", an "ip_..." id or "direct". Not with ``proxy``.
+    #: Every choice: https://pilotfish.gai.ventures/docs/custom-ips
+    ip: str
     sites: List[str]
     login: str
     accounts: Dict[str, str]
@@ -377,6 +380,7 @@ class SavedTaskOptions(TypedDict, total=False):
 
     startUrl: str
     region: str
+    ip: str
     sites: List[str]
     login: str
     accounts: Dict[str, str]

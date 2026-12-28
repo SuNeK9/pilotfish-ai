@@ -13,6 +13,10 @@
     "./hosted": {
       "types": "./dist/hosted/index.d.ts",
       "import": "./dist/hosted/index.js"
+    },
+    "./testing": {
+      "types": "./dist/hosted/fake-proxy.d.ts",
+      "import": "./dist/hosted/fake-proxy.js"
     }
   },
   "scripts": {

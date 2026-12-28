@@ -29,6 +29,12 @@ export interface TaskRequest {
   timeoutMs?: number;
   /** The country to browse from, two letters (`us`, `in`). Omitted: your settings, else the site's market. */
   region?: string;
+  /**
+   * The IP to browse from: `default` (your project's or organization's, as when omitted), `custom` (your organization's
+   * custom IP), one of them by its `ip_…` id, or `direct`. Every choice: https://pilotfish.gai.ventures/docs/custom-ips.
+   * Not together with `proxy`.
+   */
+  ip?: "default" | "custom" | "direct" | (string & {});
   /** Further sites whose saved logins and profiles the task may use. */
   sites?: string[];
   /** Which of your accounts on those sites. */
@@ -62,7 +68,7 @@ export interface TaskRequest {
    * checked, a second judge settles disagreements). With a picked `model`, that model does every step. Kept by follow-ups.
    */
   reasoning?: Reasoning;
-  /** Your own egress proxy (`http://user:pass@host:port`, https, socks4/5). */
+  /** Your own egress proxy for this task (`http://user:pass@host:port`, https, socks4/5). Its traffic is not charged. */
   proxy?: string;
   /** Where `job.needs_input` and `job.finished` go, signed (verifyWebhook). */
   webhookUrl?: string;
@@ -466,6 +472,8 @@ export interface LoginLink {
 export interface SavedTaskOptions {
   startUrl?: string;
   region?: string;
+  /** The IP to browse from, as on a task. */
+  ip?: string;
   sites?: string[];
   login?: string;
   /** Which account on each site: `{"shop.example": "work"}` (`""` the main one). */

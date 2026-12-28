@@ -77,6 +77,9 @@ How much a task asks the person: `askMode: "auto"` (the default, only what it ca
 `"manual"` (also every choice the task leaves open) or `"accept_all"` (decides every choice itself from the task, the
 session and the site). Sign-ins, codes and final steps the person hasn't approved stay theirs in every mode.
 
+Which IP it browses from: `ip: "custom"` (your organization's own fixed IP) or one's
+`ip_…` id; left out, your default. Every choice: [Custom IPs](https://pilotfish.gai.ventures/docs/custom-ips).
+
 How hard a task thinks and checks: `reasoning: "low"` (cheapest and quickest: one cheap check at the end),
 `"medium"`, `"high"` (the default: a cheap check first and a stronger one when in doubt, the plan revised when an
 answer is rejected or the run stalls, a stronger model for a few steps on a stall) or `"extra"` (a stronger model does

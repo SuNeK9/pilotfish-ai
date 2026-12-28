@@ -46,6 +46,9 @@ pf.tasks.create({"task": "Read my loyalty points", "startUrl": "https://shop.exa
 pf.tasks.list(status="done", limit=20)
 ```
 
+`ip="custom"` browses from your organization's own fixed IP (or one's `ip_...` id; left out, your default).
+Every choice: [Custom IPs](https://pilotfish.gai.ventures/docs/custom-ips).
+
 `Pilotfish(...)` takes `api_key`, `base_url` (default `PILOTFISH_BASE_URL`, else `https://pilotfish-be.gai.ventures`),
 `max_retries` (2), `timeout` (60 s per request) and `http_client` (your own `httpx.Client`). Use it as a
 context manager to close its connections: `with Pilotfish() as pf: ...`.
