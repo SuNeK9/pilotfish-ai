@@ -6248,11 +6248,13 @@ export class Agent {
     this.turnSnapshot = whole;
   }
 
-  private async handle(ref: string) {
+  private async handle(ref: string, on?: Snapshot) {
     if (!this.lastSnapshot) await this.observe(null);
     // Resolve against what the model saw when it wrote this ref (start of the
     // turn); fall back to the latest internal snapshot for refs it has not seen.
-    const seen = this.turnSnapshot ?? this.lastSnapshot!;
+    // A ref the harness read itself (a code prompt's field) is resolved on the snapshot it was read from (`on`): a page
+    // opened within the turn can carry the same numbers for other elements.
+    const seen = on ?? this.turnSnapshot ?? this.lastSnapshot!;
     const node = seen.byRef.get(ref) ?? (seen === this.lastSnapshot ? undefined : this.lastSnapshot!.byRef.get(ref));
     if (!node) {
       const refs = this.lastSnapshot!.byRef;
@@ -8179,11 +8181,11 @@ export class Agent {
       // gets the prompt. One that fits only without its spaces or dashes is typed without them.
       const code = refs?.length ? codeFor(f.code, c.input) : null;
       if (!refs?.length || !code) return false;
-      this.secrets.addEphemeral("user_code", code, await this.codeHosts(host, c));
+      this.secrets.addEphemeral("user_code", code, await this.codeHosts(host, c, at));
       this.codeGivenAt.set(siteOf(host), Date.now());
       if (code !== f.code.trim()) this.secrets.hide("user_code", f.code.trim());
       this.lastSnapshot = at;
-      const typed = (await this.fillCode("{{user_code}}", refs, c.input?.rememberRef)) !== null;
+      const typed = (await this.fillCode("{{user_code}}", refs, c.input?.rememberRef, { on: at })) !== null;
       // A saved recovery code works once and a wrong one counts as a failed 2FA try: one per site per run.
       if (typed && f.from === "recovery") this.recoveryTried.add(siteOf(host));
       return typed;
@@ -8265,6 +8267,8 @@ export class Agent {
     let handedBack = false;
     let autoUsed: CodeFound | null = null;
     let personGave = false;
+    // The person's code never reached the field (it was gone, or refused): the model is not told it was typed.
+    let notTyped = false;
     const askedAt = cur;
     // One fill at a time on this prompt: a code the mailbox finds and the person's own never type into
     // the same field together, and the person's wins (once it is in, the mailbox's is not typed).
@@ -8317,7 +8321,7 @@ export class Agent {
         this.personCode.add(key);
         // Registered in turn, so a mailbox code being typed right now keeps its own value.
         const register = async () => {
-          this.secrets.addEphemeral("user_code", code, await this.codeHosts(host, c));
+          this.secrets.addEphemeral("user_code", code, await this.codeHosts(host, c, cur));
           this.codeGivenAt.set(siteOf(host), Date.now());
           if (code !== given.trim()) this.secrets.hide("user_code", given.trim());
         };
@@ -8326,7 +8330,7 @@ export class Agent {
         await serial(async () => {
           await register();
           this.lastSnapshot = cur;
-          await this.fillCode("{{user_code}}", refs, c.input?.rememberRef).catch(() => null);
+          notTyped = (await this.fillCode("{{user_code}}", refs, c.input?.rememberRef, { on: cur }).catch(() => null)) === null;
         });
       },
       { acceptResend: codePage },
@@ -8372,7 +8376,7 @@ export class Agent {
       if (personGave && this.codeMiss) return { note: codeMissNote(this.codeMiss) };
       if (personGave)
         return {
-          note: `The person's code was typed into the code field on ${host}, but ${out.verified ? "the page still asks for it" : "the page did not move on"}${unverified}. Look at the page: if the page says the code is wrong or has expired, call ask_user with kind "code" for a new one. Otherwise (a box empty, a Verify / Continue / Submit button not pressed) type {{user_code}} again (it stays valid for 5 minutes, on ${host} only) and press that button; do not ask the person for another code first.`,
+          note: `The person's code ${notTyped ? "could not be typed into" : "was typed into"} the code field on ${host}, ${notTyped ? "and" : "but"} ${out.verified ? "the page still asks for it" : "the page did not move on"}${unverified}. Look at the page: if the page says the code is wrong or has expired, call ask_user with kind "code" for a new one. Otherwise (a box empty, a Verify / Continue / Submit button not pressed) type {{user_code}} again (it stays valid for 5 minutes, on ${host} only) and press that button; do not ask the person for another code first.`,
           still: true,
         };
       return { note: `The person was asked to handle the ${c.category.replace("_", " ")} on ${host}, but ${out.verified ? "the page still shows it" : "it was not seen to go"}${unverified}. Check the page before continuing.`, still: true };
@@ -8412,7 +8416,7 @@ export class Agent {
       if (!refs?.length || codeFor("000000", c.input) === null) break;
       if (tried) await sleep(Math.max(0, Math.min(30_000, (Math.floor(tried.at / 30_000) + 1) * 30_000 + 250 - Date.now())));
       this.lastSnapshot = cur;
-      const into = await this.fillCode(`{{${seed}}}`, refs, c.input?.rememberRef).catch(() => null);
+      const into = await this.fillCode(`{{${seed}}}`, refs, c.input?.rememberRef, { on: cur }).catch(() => null);
       if (into === null) break;
       this.totpTried.set(key, { tries: (tried?.tries ?? 0) + 1, at: Date.now() });
       event("auto_filled");
@@ -10090,13 +10094,13 @@ export class Agent {
    * sign-in guards (where the form sends it; two tries per site for a saved authenticator key). Returns the
    * host of the field it was typed into, or null when it was not typed.
    */
-  private async fillCode(placeholder: string, refs: string[], rememberRef?: string, { submit = true }: { submit?: boolean } = {}): Promise<string | null> {
+  private async fillCode(placeholder: string, refs: string[], rememberRef?: string, { submit = true, on }: { submit?: boolean; on?: Snapshot } = {}): Promise<string | null> {
     this.codeMiss = null;
-    if (rememberRef) await this.tick(rememberRef).catch(() => undefined);
-    const first = await this.handle(refs[0]!);
+    if (rememberRef) await this.tick(rememberRef, on).catch(() => undefined);
+    const first = await this.handle(refs[0]!, on);
     const host = this.fieldHost(first.frame);
     const { text, used } = this.secrets.substitute(placeholder, host);
-    if (await this.guardSecrets(used, first, host, (this.turnSnapshot ?? this.lastSnapshot)?.byRef.get(refs[0]!))) return null;
+    if (await this.guardSecrets(used, first, host, (on ?? this.turnSnapshot ?? this.lastSnapshot)?.byRef.get(refs[0]!))) return null;
     const want = text.replace(/[\s-]/g, "");
     if (refs.length === 1) {
       // Read back before anything is pressed: a code that did not go in whole is never submitted (a wrong code burns
@@ -10135,7 +10139,7 @@ export class Agent {
     // next key lands there): the person was asked for a new code three times.
     const chars = [...text.replace(/[\s-]/g, "")];
     const boxes = [first];
-    for (const r of refs.slice(1)) boxes.push(await this.handle(r));
+    for (const r of refs.slice(1)) boxes.push(await this.handle(r, on));
     // What each box holds now; null once a box is gone (the page took the code and moved on).
     const held = async (): Promise<string[] | null> => {
       const out: string[] = [];
@@ -10192,12 +10196,12 @@ export class Agent {
    * subdomain's frame); a 3-D Secure prompt's code also into its issuer's frame, where the classifier
    * found its field, and to where that frame's own form sends it.
    */
-  private async codeHosts(host: string, c: Interruption): Promise<string[]> {
+  private async codeHosts(host: string, c: Interruption, on: Snapshot): Promise<string[]> {
     const site = siteOf(host);
     const hosts = [host, ...(site && site !== host ? [site] : []), ...(site ? [`*.${site}`] : [])];
     const ref = c.input?.fieldRefs?.[0];
     if (c.category === "payment_3ds" && ref) {
-      const h = await this.handle(ref).catch(() => null);
+      const h = await this.handle(ref, on).catch(() => null);
       if (h) {
         hosts.push(this.fieldHost(h.frame));
         const action = await formAction(h);
@@ -10281,8 +10285,8 @@ export class Agent {
   }
 
   /** Tick a checkbox unless it is ticked already (a second code on the same page must not untick it). */
-  private async tick(ref: string): Promise<void> {
-    const h = await this.handle(ref);
+  private async tick(ref: string, seen?: Snapshot): Promise<void> {
+    const h = await this.handle(ref, seen);
     const on = await h.frame
       .callOnNode<boolean>(h.backendNodeId, "function(){ const el = this.nodeType === 1 ? this : this.parentElement; if (!el) return false; const box = el.matches('input[type=checkbox]') ? el : el.querySelector('input[type=checkbox]'); return box ? box.checked : el.getAttribute('aria-checked') === 'true'; }")
       .catch(() => false);

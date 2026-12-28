@@ -11,7 +11,9 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type Anthropic from "@anthropic-ai/sdk";
 import { launch, type Browser } from "@pilotfish/browser";
+import { captureSnapshot, type Snapshot } from "@pilotfish/perception";
 import { Agent, type InterventionRequest } from "./index.js";
+import { classifyPage } from "./interventions.js";
 
 const E2E = process.env.PILOTFISH_E2E === "1";
 const PHONE = "+91 98765 43210";
@@ -472,5 +474,78 @@ describe.skipIf(!E2E)("a sign-in that fails just after its code was accepted (sc
       }
       expect(JSON.stringify(requests)).not.toContain(CODE6);
     }, 90_000);
+  }
+});
+
+// 28 Dec, in CI: a shop's Pay button and the bank page's code field had the same number (each page read apart from the
+// other). The person's code was looked up on the shop's page, so it was never typed, and they were asked for it again.
+describe.skipIf(!E2E)("a code field whose number another element had on the page before", () => {
+  let browser: Browser;
+  let server: Server;
+  let origin: string;
+  let sent: Array<Record<string, string>> = [];
+  const page = (body: string) => `<!doctype html><html><head><meta charset="utf-8"><title>Bank</title></head><body>${body}</body></html>`;
+  const SEARCH = '<input name="q" aria-label="Search" placeholder="Search">';
+  const CODE = '<h1>Verify it is you</h1><p>Enter the one-time password (OTP) sent to your mobile XXXXXX1234.</p><form method="post" action="/code"><input name="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" aria-label="OTP"><button>Submit</button></form>';
+
+  beforeAll(async () => {
+    server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://x");
+      if (req.method === "POST") {
+        let b = "";
+        for await (const c of req) b += String(c);
+        sent.push(Object.fromEntries(new URLSearchParams(b)));
+        return void res.writeHead(303, { location: "/done" }).end();
+      }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      if (url.pathname === "/shop") return void res.end(page('<h1>Checkout</h1><button>Pay 387</button>'));
+      if (url.pathname === "/shop-search") return void res.end(page(`<h1>Checkout</h1>${SEARCH}<button>Pay 387</button>`));
+      if (url.pathname === "/code") return void res.end(page(CODE));
+      // The same search box as the shop's, after the code field.
+      if (url.pathname === "/code-search") return void res.end(page(`${CODE}${SEARCH}`));
+      res.end(page("<h1>Thank you for your order</h1>"));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    browser = await launch({ headless: true });
+  }, 60_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    server?.close();
+  });
+
+  for (const [from, to, what] of [["/shop", "/code", "gone from the page"], ["/shop-search", "/code-search", "still on the page"]] as const) {
+    it(`the other element ${what}: the person's code goes into the code field, and they are asked once`, async () => {
+      sent = [];
+      let asks = 0;
+      const p = await browser.newPage();
+      await p.navigate(`${origin}${from}`);
+      const agent = new Agent(p, {
+        client: scripted(() => []).client,
+        model: "fake",
+        policy: { check: () => ({ kind: "allow" as const }) },
+        contextEditing: false,
+        fastSettle: true,
+        interruptions: true,
+        interventionPollMs: 250,
+        onIntervention: async () => (asks++, { status: "code", code: CODE6 }),
+      });
+      const own = agent as unknown as { turnSnapshot: Snapshot | null; lastSnapshot: Snapshot | null; interruptionOn(...a: unknown[]): Promise<unknown> };
+      const shop = await captureSnapshot(p, { viewportBand: 1 });
+      await p.navigate(`${origin}${to}`);
+      const bank = await captureSnapshot(p, { viewportBand: 1 });
+      const field = [...bank.byRef].find(([, n]) => n.attrs["autocomplete"] === "one-time-code")![0];
+      expect(shop.byRef.has(field)).toBe(true);
+      own.turnSnapshot = shop;
+      own.lastSnapshot = bank;
+      const read = await classifyPage(p, bank);
+      expect(read.result.category).toBe("otp");
+      await own.interruptionOn(read.result, read.input, bank);
+      expect(sent).toEqual([{ otp: CODE6 }]);
+      expect(asks).toBe(1);
+      expect(p.url).toBe(`${origin}/done`);
+      await p.close();
+    }, 60_000);
   }
 });
