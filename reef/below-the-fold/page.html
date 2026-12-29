@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Catalogue</title></head><body>
+<h1>Catalogue</h1><p id="out" style="position:sticky;top:0;background:#fff">Nothing added</p><div id="rows"></div>
+<script>
+for (let i = 1; i <= 60; i++) {
+  const row = document.createElement("div");
+  row.style.cssText = "height:110px;border-bottom:1px solid #ddd";
+  const b = document.createElement("button");
+  b.textContent = "Add item " + i;
+  b.onclick = () => { document.getElementById("out").textContent = "Added item " + i; };
+  row.append(b);
+  document.getElementById("rows").append(row);
+}
+</script></body></html>

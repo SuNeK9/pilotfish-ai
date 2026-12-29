@@ -8,7 +8,8 @@ name: Publish
 #
 # On every push to main, for each package: build and test; scripts/mcp-release.mjs picks the next version and builds
 # the package with its checks; the tarball is installed in an empty project and tested; then it is published to npm
-# (trusted publishing, with provenance) and listed in the MCP Registry, but only when what the package ships changed.
+# (trusted publishing, with provenance) and listed in the MCP Registry, but only when a release was asked for: the
+# version in packages/<name>/release.json is above npm's, and CHANGELOG.md has its section. Any other merge is a dry run.
 # No stored tokens: npm and the registry's GitHub login use this run's OIDC token.
 #
 # Publishing also needs the repository variable PUBLISH_ENABLED=true (Settings → Secrets and variables → Actions →
@@ -30,34 +31,35 @@ on:
         type: boolean
         default: false
 
+# The build runs every dependency, so it may do nothing but read. Only the publish job can publish, and it installs and
+# runs nothing but npm, the MCP Registry's own tool and this repository's scripts.
 permissions:
-  # write: a GitHub Release (and its tag) for each version published to npm.
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
-  package:
+  build:
     strategy:
       fail-fast: false
       matrix:
         package: [mcp, mcp-managed, sdk]
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # One release of a package at a time: two pushes never pick the same version.
-    concurrency:
-      group: publish-${{ matrix.package }}
-      cancel-in-progress: false
     env:
       PILOTFISH_CHROME: /usr/bin/google-chrome
       PILOTFISH_ADBLOCK_OFFLINE: "1"
-      PUBLISH: ${{ vars.PUBLISH_ENABLED == 'true' && (github.event_name == 'push' || inputs.publish == true) }}
+      PUBLISH: ${{ vars.PUBLISH_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish == true) }}
+    outputs:
+      # One name per package: a matrix job's outputs share one place.
+      mcp: ${{ steps.out.outputs.mcp }}
+      mcp-managed: ${{ steps.out.outputs.mcp-managed }}
+      sdk: ${{ steps.out.outputs.sdk }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          # npm 11.5.1 or later for trusted publishing. No dependency cache in a release build.
+          # No dependency cache in a release build.
           node-version: 24
-          registry-url: https://registry.npmjs.org
       - run: npm ci
       - run: npm run build
       - name: Unit tests
@@ -102,29 +104,102 @@ jobs:
       - name: Dry run
         if: env.PUBLISH != 'true'
         run: echo "::notice::Dry run (PUBLISH_ENABLED is not true, or a manual run without publish). ${{ steps.release.outputs.name }} ${{ steps.release.outputs.version }}, changed=${{ steps.release.outputs.changed }}."
-      - name: Publish to npm
+      - name: For the publish job
+        id: out
         if: env.PUBLISH == 'true' && steps.release.outputs.on_npm == 'true' && steps.release.outputs.changed == 'true'
-        working-directory: packages/${{ matrix.package }}/npm-package
-        run: npm publish --access public --provenance
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "$RUNNER_TEMP"/tarball/*.tgz "$RUNNER_TEMP/out/package.tgz"
+          if [ -f "packages/$PACKAGE/npm-package/server.json" ]; then cp "packages/$PACKAGE/npm-package/server.json" "$RUNNER_TEMP/out/"; fi
+          echo "$PACKAGE=$VERSION" >> "$GITHUB_OUTPUT"
+        env:
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ steps.release.outputs.version }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.out.outcome == 'success'
+        with:
+          name: npm-${{ matrix.package }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  # What asked for a release, as a list: a merge that asks for none never reaches the publish job or its approval.
+  asked:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      packages: ${{ steps.list.outputs.packages }}
+    steps:
+      - id: list
+        env:
+          OUT: ${{ toJSON(needs.build.outputs) }}
+        run: |
+          packages=$(jq -c '[to_entries[] | select(.value != "") | {package: .key, version: .value}]' <<< "$OUT")
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [build, asked]
+    if: needs.asked.outputs.packages != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.asked.outputs.packages) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # A maintainer approves each release here (Settings > Environments > npm), from main only.
+    environment: npm
+    permissions:
+      # write: the GitHub Release and its tag.
+      contents: write
+      id-token: write
+    # One release of a package at a time.
+    concurrency:
+      group: publish-${{ matrix.package }}
+      cancel-in-progress: false
+    env:
+      PACKAGE: ${{ matrix.package }}
+      VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          # npm 11.5.1 or later for trusted publishing.
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: npm-${{ matrix.package }}
+          path: release
+      # Checked against the merged files, not only what the build said: the package, its version, no install script.
+      - name: The package is the one that was asked for
+        run: |
+          name=$(jq -r .name "packages/$PACKAGE/release.json")
+          test "$(jq -r .version "packages/$PACKAGE/release.json")" = "$VERSION"
+          tar -xzOf release/package.tgz package/package.json > "$RUNNER_TEMP/package.json"
+          jq -e --arg n "$name" --arg v "$VERSION" '.name == $n and .version == $v and ((.scripts // {}) | keys | map(select(test("install$|^prepare$"))) | length == 0)' "$RUNNER_TEMP/package.json"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+      - name: Publish to npm
+        run: |
+          if npm view "$NAME@$VERSION" version 2>/dev/null | grep -qx "$VERSION"; then echo "Already on npm"; exit 0; fi
+          npm publish ./release/package.tgz --access public --provenance --ignore-scripts
       # A release per published version, so the repository's Releases list what is on npm. Never fails the publish.
       - name: GitHub Release
-        if: env.PUBLISH == 'true' && steps.release.outputs.on_npm == 'true' && steps.release.outputs.changed == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          NAME: ${{ steps.release.outputs.name }}
-          VERSION: ${{ steps.release.outputs.version }}
-          TAG: ${{ matrix.package }}-v${{ steps.release.outputs.version }}
+          TAG: ${{ matrix.package }}-v${{ matrix.version }}
           LATEST: ${{ matrix.package == 'mcp' }}
         run: |
           gh release view "$TAG" > /dev/null 2>&1 && exit 0
           notes="Published to npm as [\`$NAME@$VERSION\`](https://www.npmjs.com/package/$NAME/v/$VERSION), with provenance."
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "$NAME $VERSION" --notes "$notes" --latest="$LATEST"
+          changes=$(awk -v h="## $NAME $VERSION" '$0 == h { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md)
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$NAME $VERSION" --notes "$changes"$'\n\n'"$notes" --latest="$LATEST"
       - name: List in the MCP Registry
-        if: env.PUBLISH == 'true' && steps.release.outputs.on_npm == 'true' && matrix.package != 'sdk'
+        if: matrix.package != 'sdk'
         run: |
           curl -fsSL --retry 3 --retry-all-errors "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.9/mcp-publisher_linux_amd64.tar.gz" | tar xz -C "$RUNNER_TEMP" mcp-publisher
-          "$RUNNER_TEMP/mcp-publisher" login github-oidc
-          node scripts/mcp-registry.mjs ${{ matrix.package }} ${{ steps.release.outputs.changed == 'true' && format('--expect {0}', steps.release.outputs.version) || '' }}
+          node scripts/mcp-registry.mjs "$PACKAGE" --expect "$VERSION" --from release
         env:
           MCP_PUBLISHER: ${{ runner.temp }}/mcp-publisher

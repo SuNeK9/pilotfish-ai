@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Lamp</title></head><body>
+<h1>Desk lamp</h1><shop-buy></shop-buy><p id="out">Basket: empty</p>
+<script>
+customElements.define("shop-buy", class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = "<button>Add to basket</button>";
+    root.querySelector("button").onclick = () => { document.getElementById("out").textContent = "Basket: 1 item"; };
+  }
+});
+</script></body></html>

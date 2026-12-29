@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/gAI-ventures/pilotfish-ai/discussions
+    about: Ask the community and the maintainers.
+  - name: Security problem
+    url: https://github.com/gAI-ventures/pilotfish-ai/security/advisories/new
+    about: Report it privately, never in a public issue.
+  - name: The hosted service (account, billing, cloud tasks)
+    url: https://pilotfish.gai.ventures/docs
+    about: Not part of this repository. Docs and support are here.

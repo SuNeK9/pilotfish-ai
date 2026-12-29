@@ -1,0 +1,11 @@
+# Every change needs a maintainer's review.
+*                                   @NitinReddy-A @KushalP1
+
+# Releases, checks and the rules that keep people's accounts and secrets safe: the lead maintainer too.
+/.github/                           @NitinReddy-A
+/scripts/                           @NitinReddy-A
+/packages/*/scripts/                @NitinReddy-A
+/packages/agent/src/policy.ts       @NitinReddy-A
+/packages/agent/src/secrets.ts      @NitinReddy-A
+/packages/agent/src/sign-in*.ts     @NitinReddy-A
+/packages/agent/src/pay-*.ts        @NitinReddy-A

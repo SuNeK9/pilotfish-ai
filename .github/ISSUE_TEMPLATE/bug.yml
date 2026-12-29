@@ -1,0 +1,26 @@
+name: Bug
+description: Something else is broken
+labels: ["bug", "triage"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Please leave out passwords and personal data.
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Package and version
+      placeholder: "@gaiventures/pilotfish-mcp 0.1.177"
+    validations: { required: true }
+  - type: input
+    id: env
+    attributes:
+      label: Operating system, Node, Chrome and MCP client
+    validations: { required: true }

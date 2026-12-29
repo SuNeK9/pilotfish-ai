@@ -1,0 +1,11 @@
+{
+  "title": "The button lives in a shadow root",
+  "by": "pilotfish",
+  "why": "Controls inside an open shadow root are missing from a plain document.querySelectorAll.",
+  "steps": [
+    {
+      "click": "Add to basket"
+    }
+  ],
+  "expect": "Basket: 1 item"
+}

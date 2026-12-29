@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Projects</title></head><body>
+<h1>Projects</h1><div id="list"></div><p id="out"></p>
+<script>
+const draw = () => {
+  const list = document.getElementById("list");
+  list.replaceChildren(...["Alpha", "Beta", "Gamma"].map((n) => {
+    const b = document.createElement("button");
+    b.textContent = "Open " + n;
+    b.onclick = () => { document.getElementById("out").textContent = "Opened " + n; };
+    return b;
+  }));
+};
+draw();
+setTimeout(draw, 300);
+</script></body></html>

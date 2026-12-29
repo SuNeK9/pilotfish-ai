@@ -1,0 +1,11 @@
+{
+  "title": "The one you want is far down the page",
+  "by": "pilotfish",
+  "why": "Sixty look-alike rows, and the target is off screen until something scrolls to it.",
+  "steps": [
+    {
+      "click": "Add item 57"
+    }
+  ],
+  "expect": "Added item 57"
+}

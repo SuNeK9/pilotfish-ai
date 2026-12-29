@@ -1,0 +1,11 @@
+{
+  "title": "The list is rebuilt while you look at it",
+  "by": "pilotfish",
+  "why": "A framework replaces every node after load, so a handle taken from the first render is stale.",
+  "steps": [
+    {
+      "click": "Open Beta"
+    }
+  ],
+  "expect": "Opened Beta"
+}

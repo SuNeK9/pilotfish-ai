@@ -10,13 +10,13 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./hosted": {
-      "types": "./dist/hosted/index.d.ts",
-      "import": "./dist/hosted/index.js"
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "import": "./dist/internal.js"
     },
-    "./testing": {
-      "types": "./dist/hosted/fake-proxy.d.ts",
-      "import": "./dist/hosted/fake-proxy.js"
+    "./internal/launcher": {
+      "types": "./dist/launcher.d.ts",
+      "import": "./dist/launcher.js"
     }
   },
   "scripts": {

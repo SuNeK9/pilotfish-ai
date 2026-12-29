@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Lists one public MCP package's latest npm version in the MCP Registry when the registry does not have it yet, for
-// .github/workflows/publish.yml (docs/PUBLISHING.md). Run after `mcp-publisher login`, with mcp-publisher on PATH or in
+// .github/workflows/publish.yml (docs/PUBLISHING.md). Outside CI, run after `mcp-publisher login`, with mcp-publisher on PATH or in
 // MCP_PUBLISHER:
-//   node scripts/mcp-registry.mjs <mcp|mcp-managed> [--expect <version>]
+//   node scripts/mcp-registry.mjs <mcp|mcp-managed> [--expect <version>] [--from <folder with server.json>]
 //
+// --from: the release build's own server.json, so nothing is built where publishing is allowed.
 // --expect: the version this run just published; waits (up to 10 minutes) until npm serves it, since the registry
 // checks the package on npm and refuses a version npm does not show yet. Without it, the latest on npm is listed
 // when missing, so a listing that failed once is made by the next run.
@@ -15,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { expect: { type: "string" } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { expect: { type: "string" }, from: { type: "string" } } });
 const which = positionals[0];
 if (which !== "mcp" && which !== "mcp-managed") throw new Error("Usage: node scripts/mcp-registry.mjs <mcp|mcp-managed> [--expect <version>]");
 const pkgDir = join(root, "packages", which);
@@ -60,8 +61,12 @@ if (await listed(version)) {
   process.stdout.write(`${release.mcpName} ${version} is already in the MCP Registry.\n`);
   process.exit(0);
 }
-// server.json for exactly that version (the package folder is rebuilt with it).
-execFileSync(process.execPath, [join(pkgDir, "scripts", "package.mjs"), "--version", version], { stdio: "inherit", cwd: root });
+// server.json for exactly that version: the release build's, or the package folder rebuilt with it.
+const folder = values.from ? resolve(values.from) : join(pkgDir, "npm-package");
+if (values.from) {
+  const s = JSON.parse(readFileSync(join(folder, "server.json"), "utf8"));
+  if (s.name !== release.mcpName || s.version !== version) throw new Error(`${values.from}/server.json is ${s.name} ${s.version}, not ${release.mcpName} ${version}`);
+} else execFileSync(process.execPath, [join(pkgDir, "scripts", "package.mjs"), "--version", version], { stdio: "inherit", cwd: root });
 const publisher = process.env["MCP_PUBLISHER"] || "mcp-publisher";
 /**
  * A fresh registry token. The workflow's login comes before the wait for npm and the retries, and the token lives a few
@@ -76,7 +81,7 @@ login();
 let relogged = false;
 for (let attempt = 1; ; attempt++) {
   try {
-    execFileSync(publisher, ["publish"], { cwd: join(pkgDir, "npm-package"), stdio: "pipe" });
+    execFileSync(publisher, ["publish"], { cwd: folder, stdio: "pipe" });
     break;
   } catch (e) {
     const out = `${e.stdout ?? ""}${e.stderr ?? ""}`.trim() || e.message;

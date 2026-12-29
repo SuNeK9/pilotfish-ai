@@ -1,0 +1,15 @@
+{
+  "title": "The form is in a frame",
+  "by": "pilotfish",
+  "why": "The field and its button sit in an iframe, with their own document and coordinates.",
+  "steps": [
+    {
+      "type": "Coupon",
+      "text": "REEF10"
+    },
+    {
+      "click": "Apply"
+    }
+  ],
+  "expect": "Applied REEF10"
+}

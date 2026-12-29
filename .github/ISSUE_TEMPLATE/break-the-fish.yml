@@ -1,0 +1,29 @@
+name: Break the fish
+description: A page pilotfish could not get through
+labels: ["reef", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you. A good catch becomes a permanent test with your name on it. Please leave out passwords and personal data.
+  - type: textarea
+    id: hard
+    attributes:
+      label: What makes the page hard?
+      description: For example, the button is inside a shadow root, or the list is rebuilt while you read it.
+    validations: { required: true }
+  - type: textarea
+    id: html
+    attributes:
+      label: The smallest page that shows it
+      description: Made-up names and text only.
+      render: html
+  - type: textarea
+    id: happened
+    attributes:
+      label: What did pilotfish do, and what should it have done?
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`npx @gaiventures/pilotfish-mcp --version`"

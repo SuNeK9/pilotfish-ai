@@ -9,15 +9,24 @@ Three npm packages and one Python package are built from this repository:
 | [`@gaiventures/pilotfish`](https://www.npmjs.com/package/@gaiventures/pilotfish) (the TypeScript SDK) | `packages/sdk` | |
 | [`pilotfish-ai`](https://pypi.org/project/pilotfish-ai/) on PyPI (the Python SDK, imported as `pilotfish`) | `sdks/python` | |
 
-`.github/workflows/publish.yml` runs on every push to `main` (each sync from the maintainers' repository is one):
+## Releasing a version
+
+1. Open a pull request that raises `version` in `packages/<name>/release.json` and moves the notes under "Unreleased" in
+   `CHANGELOG.md` to a section headed `## <npm name> <version>`.
+2. A maintainer reviews and merges it. The workflow below builds and tests the version, then waits.
+3. A maintainer approves the `npm` environment on that run. That publishes it.
+
+Any other merge publishes nothing. `.github/workflows/publish.yml` runs on every push to `main`:
 
 1. **Build and test:** `npm run build`, `npm test`, and for the local MCP its browser e2e.
 2. **Version and package** (`scripts/mcp-release.mjs`): the version is `release.json`'s when that is above the latest
-   on npm, else the latest plus one patch; `packages/<name>/scripts/package.mjs` builds the package with its checks
+   on npm; otherwise this is a dry run with the next patch number; `packages/<name>/scripts/package.mjs` builds the package with its checks
    (only modules listed in `packages/mcp/bundle.json` ship, no model SDK ships, the README's tools and settings tables
    match the server); then what would ship is compared with the latest on npm.
 3. **Pack and test the installed package**, as a user would install it.
-4. **Publish** to npm, only when step 2 found a change, with npm trusted publishing and provenance (no stored token).
+4. **Publish** to npm, only when a release was asked for and step 2 found a change, with npm trusted publishing and
+   provenance (no stored token). A job of its own, after a maintainer's approval: it installs no dependency and runs
+   none of the built code, so nothing in the build can publish.
 5. **List** the version in the MCP Registry (`scripts/mcp-registry.mjs`, GitHub OIDC login).
 6. **Release** it on GitHub: a release and tag `<package>-v<version>` (`mcp-v0.1.70`), linking the npm version. It never
    fails the publish, and a version that already has its release is left alone.
@@ -40,5 +49,3 @@ node packages/mcp/scripts/package.mjs           # or packages/mcp-managed/script
 node scripts/mcp-release.mjs mcp                # the version a push would publish, and whether anything changed
 cd packages/mcp/npm-package && npm pack         # the tarball users would install
 ```
-
-To change a minor or major version, raise `version` in `packages/<name>/release.json`.

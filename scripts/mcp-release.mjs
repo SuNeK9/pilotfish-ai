@@ -3,15 +3,15 @@
 // (docs/PUBLISHING.md):
 //   node scripts/mcp-release.mjs <mcp|mcp-managed|sdk> [--against <tarball>]
 //
-// 1. The version: release.json's when it is above the latest on npm (a deliberate bump of the minor or major), else
-//    the latest on npm plus one patch.
+// 1. The version: release.json's when it is above the latest on npm. That bump is what asks for a release, and it needs
+//    a section in CHANGELOG.md; without it the next patch number is used for a dry run and nothing is published.
 // 2. Builds the package with it: packages/<name>/scripts/package.mjs, with all its checks (classified code only,
 //    nothing hosted-only, user docs that match the server).
 // 3. Compares what would ship (every file: cli.js or dist/, README.md, LICENSE, and package.json but its version) with
 //    the latest on npm.
 //    Unchanged: nothing to publish, whatever the push changed elsewhere.
 //
-// Prints a summary and writes name, version, on_npm and changed to $GITHUB_OUTPUT when it is set. --against compares
+// Prints a summary and writes name, version, on_npm and changed (something to publish, and asked for) to $GITHUB_OUTPUT when it is set. --against compares
 // with a local tarball instead of npm's latest (a test of this script).
 
 import { execFileSync, execSync } from "node:child_process";
@@ -58,7 +58,11 @@ function latest() {
 }
 
 const published = latest();
+/** A release is deliberate: release.json names a version above npm's (docs/PUBLISHING.md). */
+const requested = !published || newer(release.version, published.version);
 const version = !published || newer(release.version, published.version) ? release.version : `${parts(published.version).slice(0, 2).join(".")}.${parts(published.version)[2] + 1}`;
+// People read what a version changes before they install it.
+if (published && requested && !values.against && !readFileSync(join(root, "CHANGELOG.md"), "utf8").includes(`\n## ${release.name} ${version}\n`)) throw new Error(`CHANGELOG.md needs a section "## ${release.name} ${version}" before this version can be released`);
 execFileSync(process.execPath, [join(pkgDir, "scripts", "package.mjs"), "--version", version], { stdio: "inherit", cwd: root });
 
 const built = join(pkgDir, "npm-package");
@@ -98,11 +102,13 @@ rmSync(tmp, { recursive: true, force: true });
 
 const summary = !published
   ? `${release.name} is not on npm yet: the first version (${version}) is published by hand, then its trusted publisher is set (docs/PUBLISHING.md).`
+  : changed.length && !requested
+    ? `${release.name}: npm has ${published.version}; changes in ${changed.join(", ")} wait for a release (raise version in packages/${which}/release.json).`
   : changed.length
     ? `${release.name}: npm has ${published.version}; ${version} changes ${changed.join(", ")}.`
     : `${release.name}: what would ship is the same as ${published.version} on npm; nothing to publish.`;
 process.stdout.write(`${summary}\n`);
 if (process.env["GITHUB_OUTPUT"]) {
-  appendFileSync(process.env["GITHUB_OUTPUT"], `name=${release.name}\nversion=${version}\non_npm=${!!published}\nchanged=${changed.length > 0}\n`);
+  appendFileSync(process.env["GITHUB_OUTPUT"], `name=${release.name}\nversion=${version}\non_npm=${!!published}\nchanged=${changed.length > 0 && requested}\n`);
 }
 if (process.env["GITHUB_STEP_SUMMARY"]) appendFileSync(process.env["GITHUB_STEP_SUMMARY"], `${summary}\n`);

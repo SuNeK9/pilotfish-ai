@@ -1,0 +1,11 @@
+{
+  "title": "A button that is only a div",
+  "by": "pilotfish",
+  "why": "No role, no tabindex, no button tag: only a click listener and a pointer cursor say it can be pressed.",
+  "steps": [
+    {
+      "click": "Show price"
+    }
+  ],
+  "expect": "Price: 42"
+}
