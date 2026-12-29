@@ -96,6 +96,8 @@ class Page(Generic[T]):
     next_cursor: Optional[str]
     #: How many there are in all, where the API says (identities).
     total: Optional[int] = field(default=None)
+    #: How many your organization has open and may have at once: ``{"open", "max"}`` (browsers).
+    limit: Optional[Dict[str, int]] = field(default=None)
 
     def __iter__(self) -> Iterator[T]:
         return iter(self.items)
@@ -192,13 +194,14 @@ class Outcome:
 
 def outcome(status: int, retry_after_header: Optional[str], content: bytes, read: bool, attempt: int, max_retries: int) -> Outcome:
     """The retry rule. 2xx and 3xx pass. A 429 refused the request before anything was made, so it is sent again
-    whatever the method (after its ``retryAfterS``, else the ``Retry-After`` header, capped at 60 s, else 1, 2, 4... s).
+    whatever the method (after its ``retryAfterS``, else the ``Retry-After`` header, capped at 60 s, else 1, 2, 4... s),
+    except ``browser_limit``: the organization has all its browsers open, and waiting does not end one.
     A 5xx is sent again only for a read (0.5, 1, 2... s). Anything else raises its typed error."""
     if 200 <= status < 400:
         return Outcome("ok")
     body = error_body(content, status)
     ra = retry_after(body, retry_after_header)
-    if status == 429 and attempt < max_retries:
+    if status == 429 and body.get("code") != "browser_limit" and attempt < max_retries:
         return Outcome("retry", float(min(60, ra if ra is not None else 2**attempt)))
     # 501 (a feature this server does not have, such as MP4 replays) is not retried: it will not change.
     if read and status >= 500 and status != 501 and attempt < max_retries:
@@ -226,6 +229,11 @@ def filename_of(content_disposition: Optional[str]) -> Optional[str]:
         return unquote(star.group(1).strip(), encoding="utf-8")
     plain = re.search(r'filename="([^"]+)"', cd, re.IGNORECASE)
     return plain.group(1) if plain else None
+
+
+def browsers_query(status: Optional[str], metadata: Optional[Mapping[str, str]], project_id: Optional[str], limit: Optional[int], cursor: Optional[str]) -> Dict[str, QueryValue]:
+    """The query of ``browsers.list``: each label as ``metadata.<key>``."""
+    return {"mine": 1, "status": status, "projectId": project_id, "limit": limit, "cursor": cursor, **{f"metadata.{k}": v for k, v in (metadata or {}).items()}}
 
 
 def body(base: Any, fields: Mapping[str, Any], key: Optional[str] = None) -> Dict[str, Any]:

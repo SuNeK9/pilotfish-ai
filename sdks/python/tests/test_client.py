@@ -19,6 +19,7 @@ from pilotfish import (
     AsyncPilotfish,
     AuthenticationError,
     BadRequestError,
+    BrowserEndedError,
     ConflictError,
     ConnectionError,
     NotFoundError,
@@ -664,3 +665,69 @@ def test_errands_made_run_answered_and_scheduled(mode: str) -> None:
     assert (sc.calls[0].method, sc.calls[0].url.path, sc.calls[0].body) == ("PUT", "/errands/err_1/schedule", {"rule": rule, "input": {"c": "rentals"}})
     refused = raises(lambda: sc.client(mode).errands.set_schedule("err_1", rule=rule))
     assert isinstance(refused, ConflictError) and refused.code == "not_ready"
+
+
+BROWSER_USAGE = {"minutes": 2, "proxyBytes": 0, "browserUsd": 0.001667, "proxyUsd": 0, "captchaUsd": 0, "totalUsd": 0.001667}
+
+
+def brw(**o: Any) -> Dict[str, Any]:
+    return {"id": "brw_1", "status": "starting", "endReason": None, "endMessage": None, "createdAt": 1, "clients": 0, "ip": {"kind": "default"}, "metadata": {}, "usage": BROWSER_USAGE, **o}
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_browsers_started_listed_reconnected_and_ended(mode: str) -> None:
+    limit = {"open": 1, "max": 3}
+    s = scripted(
+        js(brw(connectUrl="wss://api.example/browsers/brw_1/connect?token=t"), 201),
+        js(brw(connectUrl="wss://x"), 201),
+        js({"browsers": [brw()], "nextCursor": None, "limit": limit}),
+        js({"id": "brw_1", "connectUrl": "wss://new", "expiresAt": 9}),
+        js(brw(status="ended", endReason="released")),
+        js({"id": "brw_1", "status": "ended", "usage": BROWSER_USAGE}),
+    )
+    c = s.client(mode)
+    assert resolve(c.browsers.create(ip="custom", maxMinutes=30, metadata={"job": "prices"}))["connectUrl"].startswith("wss://")
+    assert (s.calls[0].method, s.calls[0].url.path, s.calls[0].body) == ("POST", "/browsers", {"ip": "custom", "maxMinutes": 30, "metadata": {"job": "prices"}})
+    resolve(c.browsers.create())
+    assert s.calls[1].body == {}
+    page = resolve(c.browsers.list(status="running", metadata={"job": "prices", "shop": "12"}, limit=10))
+    assert [b["id"] for b in page] == ["brw_1"] and page.next_cursor is None and page.limit == limit
+    assert dict(s.calls[2].url.params) == {"mine": "1", "status": "running", "limit": "10", "metadata.job": "prices", "metadata.shop": "12"}
+    assert resolve(c.browsers.connect("brw_1"))["connectUrl"] == "wss://new"
+    assert resolve(c.browsers.end("brw_1"))["endReason"] == "released"
+    assert resolve(c.browsers.usage("brw_1")) == BROWSER_USAGE
+    assert [f"{x.method} {x.url.path}" for x in s.calls[3:]] == ["POST /browsers/brw_1/connect", "DELETE /browsers/brw_1", "GET /browsers/brw_1/usage"]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_browsers_iterate_walks_every_page(mode: str) -> None:
+    limit = {"open": 0, "max": 3}
+    s = scripted(js({"browsers": [brw()], "nextCursor": "c2", "limit": limit}), js({"browsers": [brw(id="brw_2")], "nextCursor": None, "limit": limit}))
+    c = s.client(mode)
+
+    async def collect() -> List[str]:
+        return [b["id"] async for b in c.browsers.iterate(metadata={"job": "prices"})]
+
+    ids = asyncio.run(collect()) if mode == "async" else [b["id"] for b in c.browsers.iterate(metadata={"job": "prices"})]
+    assert ids == ["brw_1", "brw_2"]
+    assert dict(s.calls[1].url.params) == {"mine": "1", "cursor": "c2", "metadata.job": "prices"}
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_browsers_wait_until_running_and_their_refusals(mode: str, instant: List[float]) -> None:
+    ok = scripted(js(brw()), js(brw(status="running")))
+    assert resolve(ok.client(mode).browsers.wait_until_running("brw_1", poll_interval=0))["status"] == "running"
+    failed = scripted(js(brw(status="failed", endReason="failed_to_start", endMessage="No machine was free to open it in time.")))
+    err = raises(lambda: failed.client(mode).browsers.wait_until_running("brw_1"))
+    assert isinstance(err, BrowserEndedError) and err.code == "failed_to_start" and str(err) == "No machine was free to open it in time." and err.body["id"] == "brw_1"
+    assert isinstance(raises(lambda: scripted(js(brw())).client(mode).browsers.wait_until_running("brw_1", timeout=0)), WaitTimeoutError)
+    full = scripted(js({"error": "You have 3 open.", "code": "browser_limit", "limit": 3, "retryAfterS": 30}, 429))
+    err = raises(lambda: full.client(mode).browsers.create())
+    assert isinstance(err, RateLimitError) and err.code == "browser_limit" and err.retry_after_s == 30 and err.body["limit"] == 3
+    assert len(full.calls) == 1  # at once: waiting does not end a browser
+    instant.clear()
+    busy = scripted(js({"error": "In use.", "code": "browsers_busy", "retryAfterS": 30}, 429), js({"error": "Too fast.", "code": "rate_limited", "retryAfterS": 5}, 429), js(brw(connectUrl="wss://x"), 201))
+    assert resolve(busy.client(mode).browsers.create())["id"] == "brw_1"
+    assert instant == [30, 5]
+    over = scripted(js({"error": "It has ended.", "code": "browser_ended"}, 409))
+    assert isinstance(raises(lambda: over.client(mode).browsers.connect("brw_1")), ConflictError)

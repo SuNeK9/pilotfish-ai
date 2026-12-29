@@ -370,6 +370,146 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
+// ------------------------------------------------------------------------------------------------- managed browsers
+
+/** A browser is billed only while `running`. `failed`: it never opened, and nothing was charged. */
+export type BrowserStatus = "starting" | "running" | "ended" | "failed";
+
+/**
+ * Why a browser is over. `released`: you ended it. `disconnected`: nobody came back within 60 s of the last client
+ * leaving. `idle`: nobody connected within 5 min (with `keepAlive`, for 10 min). `timeout`: it reached `maxMinutes`.
+ * `endMessage` says it in a sentence. Every reason: https://pilotfish.gai.ventures/docs/browsers.
+ */
+export type BrowserEndReason =
+  | "released"
+  | "disconnected"
+  | "idle"
+  | "timeout"
+  | "out_of_credits"
+  | "machine_lost"
+  | "custom_ip_down"
+  | "traffic_limit"
+  | "memory_limit"
+  | "failed_to_start"
+  | "blocked"
+  | (string & {});
+
+/** POST /browsers. Every field is optional. */
+export interface BrowserRequest {
+  /**
+   * The IP to browse from: `default` (your project's or organization's, as when omitted), `custom` (your organization's
+   * custom IP), one of them by its `ip_…` id, or `direct`. Every choice: https://pilotfish.gai.ventures/docs/browsers.
+   */
+  ip?: "default" | "custom" | "direct" | (string & {});
+  /** The country to browse from, two letters (`us`, `in`). Not with `direct`; with a custom IP, only its own country. */
+  country?: string;
+  /** A consistent real-browser identity (default true). While on, console messages and page errors do not reach your client. */
+  stealth?: boolean;
+  /** Open signed in with a saved login: an identity (`idn_…`) or a credential (`cred_…`); in Personal, `default` or the login's account name. */
+  profile?: string;
+  /** `personal`, `default` or `prj_…`. Default: the key's project. */
+  projectId?: string;
+  /** Width 320 to 2560, height 240 to 1600. */
+  viewport?: { width: number; height: number };
+  /** The page to open first (http or https). */
+  startUrl?: string;
+  /** Stay open with no client connected (up to 10 min at a time). Default false: it ends 60 s after the last client leaves. */
+  keepAlive?: boolean;
+  /** End it after this long, 1 to 360, counted from when it was asked for. Default 60. */
+  maxMinutes?: number;
+  /** Work on CAPTCHAs beside your client (default true). */
+  solveCaptchas?: boolean;
+  blockAds?: boolean;
+  /** Keep a recording (default true). */
+  record?: boolean;
+  /** Your own labels, up to 20: `list` finds browsers by them. */
+  metadata?: Record<string, string>;
+}
+
+export interface BrowserUsage {
+  minutes: number;
+  /** Bytes that are charged by the GB. */
+  proxyBytes: number;
+  /** Bytes over a custom IP: never charged. */
+  customIpBytes?: number;
+  browserUsd: number;
+  proxyUsd: number;
+  captchaUsd: number;
+  totalUsd: number;
+}
+
+/** What happened to a browser, oldest first: `created`, `started`, `client_connected`, `captcha.solved`, `ended`… */
+export interface BrowserEvent {
+  type: string;
+  /** Epoch ms. On `ending`: when it will end. */
+  at: number;
+  [key: string]: unknown;
+}
+
+/** A managed browser. Times are epoch ms. */
+export interface ManagedBrowser {
+  id: string;
+  status: BrowserStatus;
+  endReason: BrowserEndReason | null;
+  /** Why it ended, as a sentence. */
+  endMessage: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  connectedAt: number | null;
+  /** When `maxMinutes` runs out. */
+  expiresAt: number;
+  endedAt: number | null;
+  /** Present while it is due to end (credits running out, its machine being replaced). */
+  endingAt?: number;
+  endingReason?: BrowserEndReason;
+  /** How many clients are connected now. */
+  clients: number;
+  /** `default` until it opens with nothing chosen, then what it really is. */
+  ip: { kind: "default" | "custom" | "direct" | (string & {}); id?: string; country?: string };
+  viewport: { width: number; height: number } | null;
+  stealth: boolean;
+  keepAlive: boolean;
+  maxMinutes: number;
+  solveCaptchas: boolean;
+  blockAds: boolean;
+  record: boolean;
+  startUrl?: string;
+  profile?: string;
+  metadata: Record<string, string>;
+  projectId: string;
+  keyId?: string;
+  userId?: string;
+  via?: string;
+  /** A page to watch it on. Null once it is over. */
+  liveUrl: string | null;
+  /** The same page with the mouse and keyboard. Null for someone who may only read, and once it is over. */
+  controlUrl: string | null;
+  /** Once it is over and was recorded. */
+  replay: { url: string; mp4Url: string } | null;
+  captchas: { detected: number; solved: number; failed: number };
+  usage: BrowserUsage;
+  /** Only on one browser read by its id (`get`). */
+  events?: BrowserEvent[];
+}
+
+/** A browser as `create` answers it: the only answer, with `connect`'s, that has its connect URL. */
+export interface StartedBrowser extends ManagedBrowser {
+  /** The WebSocket address your client connects to. Treat it as a password: anyone with it can drive the browser. */
+  connectUrl: string;
+}
+
+export interface BrowserConnection {
+  id: string;
+  connectUrl: string;
+  /** Epoch ms. */
+  expiresAt: number;
+}
+
+/** A page of browsers, with how many your organization has open and may have at once. */
+export interface BrowserPage extends Page<ManagedBrowser> {
+  limit: { open: number; max: number };
+}
+
 // ------------------------------------------------------------------------------------------------- batches
 
 export type BatchStatus = "running" | "done" | "cancelled" | "stopped";

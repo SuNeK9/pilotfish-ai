@@ -27,6 +27,9 @@ Or have your agent set it up: tell it `Read https://pilotfish.gai.ventures/SKILL
 Want a browser on your own computer for free, driven by your agent's own model, with no account? Use the open
 [`@gaiventures/pilotfish-mcp`](https://www.npmjs.com/package/@gaiventures/pilotfish-mcp) instead.
 
+Have a browser agent of your own, and only need the browser? See
+[managed browsers](https://pilotfish.gai.ventures/docs/browsers).
+
 [![pilotfish (managed) MCP server](https://mcprush.com/badge/pilotfish-managed-mcp/card.svg)](https://mcprush.com/to/pilotfish-managed-mcp?ref=badge)
 
 ## Why managed

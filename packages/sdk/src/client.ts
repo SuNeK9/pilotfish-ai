@@ -1,11 +1,16 @@
 // The hosted client: pilotfish's REST API (https://pilotfish.gai.ventures/docs/api) with an API key from Org settings →
 // API keys. Tasks run in pilotfish's cloud browser and are paid from your org's credits.
 
-import { ConnectionError, errorFor, PilotfishError, WaitTimeoutError } from "./errors.js";
+import { BrowserEndedError, ConnectionError, errorFor, PilotfishError, WaitTimeoutError } from "./errors.js";
 import type {
   Answer,
   Batch,
   BatchRequest,
+  BrowserConnection,
+  BrowserPage,
+  BrowserRequest,
+  BrowserStatus,
+  BrowserUsage,
   Connector,
   ConnectorCall,
   ConnectorCallOptions,
@@ -23,12 +28,14 @@ import type {
   Identity,
   IdentityCreate,
   LoginLink,
+  ManagedBrowser,
   Page,
   SavedTask,
   SavedTaskOptions,
   Schedule,
   ScheduleRule,
   SessionFile,
+  StartedBrowser,
   Task,
   TaskEvent,
   TaskRequest,
@@ -56,7 +63,7 @@ export interface ClientOptions {
   apiKey?: string;
   /** Default: `PILOTFISH_BASE_URL`, else https://pilotfish-be.gai.ventures. */
   baseUrl?: string;
-  /** Tries after the first for a 429 (after its `retryAfterS`), a 5xx or a network failure on a read. Default 2. */
+  /** Tries after the first for a 429 (after its `retryAfterS`; not `browser_limit`), a 5xx or a network failure on a read. Default 2. */
   maxRetries?: number;
   /** Per-request timeout, ms. Default 60 s. */
   timeoutMs?: number;
@@ -91,6 +98,7 @@ export class Pilotfish {
   readonly usage: UsageApi;
   readonly connectors: Connectors;
   readonly errands: Errands;
+  readonly browsers: Browsers;
 
   constructor(o: ClientOptions = {}) {
     const key = o.apiKey ?? env("PILOTFISH_API_KEY");
@@ -108,9 +116,10 @@ export class Pilotfish {
     this.usage = new UsageApi(this);
     this.connectors = new Connectors(this);
     this.errands = new Errands(this);
+    this.browsers = new Browsers(this);
   }
 
-  /** One API call: JSON in and out, typed errors, retries on 429 (after its `retryAfterS`) and, for reads, on 5xx and network failures. */
+  /** One API call: JSON in and out, typed errors, retries on 429 (after its `retryAfterS`; not `browser_limit`) and, for reads, on 5xx and network failures. */
   async request<T>(method: string, path: string, o: { body?: unknown; query?: Query; raw?: boolean; signal?: AbortSignal } = {}): Promise<T> {
     const res = await this.send(method, path, o);
     if (o.raw) return res as unknown as T;
@@ -163,7 +172,8 @@ export class Pilotfish {
       const header = res.headers.get("retry-after");
       const retryAfter = typeof body["retryAfterS"] === "number" ? body["retryAfterS"] : header !== null && /^\d+$/.test(header.trim()) ? Number(header) : undefined;
       // A 429 refused the request before anything was made, so it is safe to send again, whatever the method.
-      if (res.status === 429 && attempt < this.maxRetries) {
+      // Not when the organization has all its browsers open: waiting does not end one.
+      if (res.status === 429 && body["code"] !== "browser_limit" && attempt < this.maxRetries) {
         await sleep(Math.min(60, retryAfter ?? 2 ** attempt) * 1000, o.signal);
         continue;
       }
@@ -611,6 +621,79 @@ export class Errands {
   }
   async deleteSchedule(id: string): Promise<void> {
     await this.c.request("DELETE", `/errands/${enc(id)}/schedule`);
+  }
+}
+
+/** Which browsers `list` and `iterate` give. */
+export interface BrowserFilter {
+  status?: BrowserStatus;
+  /** Only browsers with all of these labels. */
+  metadata?: Record<string, string>;
+  projectId?: string;
+  /** 1 to 100 a page (default 50). */
+  limit?: number;
+}
+
+/**
+ * Managed browsers: a cloud browser your own code drives. `create` answers with a `connectUrl` that Playwright,
+ * Puppeteer or any CDP client connects to; no agent and no model runs. Closing your client only disconnects it: `end`
+ * ends the browser.
+ */
+export class Browsers {
+  constructor(private readonly c: Pilotfish) {}
+  /**
+   * Start one. It answers at once, usually before the browser is open: connecting waits for it (up to 5 min, so give
+   * your client a longer timeout than its default), or call `waitUntilRunning` first. With as many open as your
+   * organization may have, it throws RateLimitError `browser_limit` at once: end one first.
+   */
+  create(req: BrowserRequest = {}): Promise<StartedBrowser> {
+    return this.c.request("POST", "/browsers", { body: req });
+  }
+  /** One browser, with its events. */
+  get(id: string): Promise<ManagedBrowser> {
+    return this.c.request("GET", `/browsers/${enc(id)}`);
+  }
+  /** Your browsers, newest first (a key: the ones it started). One page; `iterate` walks them all. */
+  async list(o: BrowserFilter & { cursor?: string } = {}): Promise<BrowserPage> {
+    const { metadata, ...rest } = o;
+    const labels = Object.fromEntries(Object.entries(metadata ?? {}).map(([k, v]) => [`metadata.${k}`, v]));
+    const r = await this.c.request<{ browsers: ManagedBrowser[]; nextCursor: string | null; limit: { open: number; max: number } }>("GET", "/browsers", { query: { mine: 1, ...rest, ...labels } });
+    return { items: r.browsers, nextCursor: r.nextCursor, limit: r.limit };
+  }
+  /** Every browser, page after page. */
+  async *iterate(o: BrowserFilter = {}): AsyncGenerator<ManagedBrowser> {
+    let cursor: string | undefined;
+    do {
+      const page = await this.list({ ...o, ...(cursor ? { cursor } : {}) });
+      yield* page.items;
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+  }
+  /** A new connect URL. Every earlier one stops working, and a client connected with one is disconnected. The pages stay open. */
+  connect(id: string): Promise<BrowserConnection> {
+    return this.c.request("POST", `/browsers/${enc(id)}/connect`, { body: {} });
+  }
+  /** End it. Safe to call again: a browser that is over answers as it is. */
+  end(id: string): Promise<ManagedBrowser> {
+    return this.c.request("DELETE", `/browsers/${enc(id)}`);
+  }
+  /** What it has used so far, and what that costs. */
+  async usage(id: string): Promise<BrowserUsage> {
+    return (await this.c.request<{ usage: BrowserUsage }>("GET", `/browsers/${enc(id)}/usage`)).usage;
+  }
+  /**
+   * Wait until the browser is open. Throws BrowserEndedError when it did not start or is over (`code` says why), and
+   * WaitTimeoutError after `timeoutMs` (default 5 min; the browser carries on). `pollMs`: default 500.
+   */
+  async waitUntilRunning(id: string, o: Omit<WaitOptions, "returnOnQuestion"> = {}): Promise<ManagedBrowser> {
+    const until = Date.now() + (o.timeoutMs ?? 5 * 60_000);
+    for (;;) {
+      const b = await this.get(id);
+      if (b.status === "running") return b;
+      if (b.status !== "starting") throw new BrowserEndedError(b);
+      if (Date.now() >= until) throw new WaitTimeoutError(`Browser ${id} is still starting: wait again, or end it.`);
+      await sleep(o.pollMs ?? 500, o.signal);
+    }
   }
 }
 

@@ -20,6 +20,7 @@ __all__ = [
     "ServerError",
     "ConnectionError",
     "WaitTimeoutError",
+    "BrowserEndedError",
     "error_for",
 ]
 
@@ -86,15 +87,15 @@ class PermissionDeniedError(PilotfishError):
 
 
 class NotFoundError(PilotfishError):
-    """404 (or 410): no such task, batch or identity, or not one this key may see."""
+    """404 (or 410): no such task, batch, browser or identity, or not one this key may see."""
 
 
 class ConflictError(PilotfishError):
-    """409: a task is already running (``one_session``, ``identity_busy``), or the thing is not in a state for that."""
+    """409: a task is already running (``one_session``, ``identity_busy``), a browser is over (``browser_ended``), or the thing is not in a state for that."""
 
 
 class RateLimitError(PilotfishError):
-    """429: too many requests or tasks waiting (``rate_limited``, ``queue_full``, ``start_rate``); ``retry_after_s`` says when to try again."""
+    """429: too many requests or tasks waiting (``rate_limited``, ``queue_full``, ``start_rate``), or browsers open (``browser_limit``, ``browsers_busy``); ``retry_after_s`` says when to try again."""
 
 
 class ServerError(PilotfishError):
@@ -116,6 +117,14 @@ class WaitTimeoutError(PilotfishError):
 
     def __init__(self, message: str) -> None:
         super().__init__(0, {"error": message, "code": "wait_timeout"})
+
+
+class BrowserEndedError(PilotfishError):
+    """``browsers.wait_until_running()``: the browser is over (it did not start, or ended). ``code`` is its
+    ``endReason``, ``body`` the browser."""
+
+    def __init__(self, browser: Mapping[str, Any]) -> None:
+        super().__init__(0, {**browser, "code": browser.get("endReason") or "browser_ended"}, browser.get("endMessage") or f"Browser {browser.get('id')} is over.")
 
 
 def error_for(status: int, body: Mapping[str, Any]) -> PilotfishError:

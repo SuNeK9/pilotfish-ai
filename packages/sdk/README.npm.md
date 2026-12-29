@@ -199,16 +199,48 @@ Also `sendBuilderMessage`, `answerBuilderApproval`, `stopBuilderSession`, and `l
 the Builder works by, with the lessons they have learned). A `tool` message has the step's `line`, `ok` and `ms`. A
 repair or a new tool on pilotfish's own connectors is for super admins; on your project's, for whoever can edit it.
 
+### Managed browsers
+
+A cloud browser your own code drives. `create` answers with a `connectUrl` that Playwright, Puppeteer or any CDP
+client connects to. No agent and no model runs: you pay for the browser's time and what it uses.
+Limits, prices and every end reason: [Managed browsers](https://pilotfish.gai.ventures/docs/browsers).
+
+```ts
+import { chromium } from "playwright-core";
+
+const b = await pf.browsers.create({ metadata: { job: "prices" } });
+try {
+  await pf.browsers.waitUntilRunning(b.id);
+  const browser = await chromium.connectOverCDP(b.connectUrl);
+  const page = browser.contexts()[0].pages()[0]; // the first page: it has the identity, the saved login and the recording
+  await page.goto("https://example.com");
+  console.log(await page.title());
+} finally {
+  await pf.browsers.end(b.id); // closing your client only disconnects it
+}
+```
+
+`browsers`: `create`, `get`, `list`, `iterate`, `connect`, `end`, `usage` and `waitUntilRunning`. `create` takes `ip`
+(as on a task), `country`, `profile` (a saved login), `startUrl`, `viewport`, `keepAlive`, `maxMinutes` (60; up to
+360), `solveCaptchas`, `blockAds`, `record` and `metadata` (your own labels, which `list({ metadata })` finds). Treat
+`connectUrl` as a password. It is only in the answers of `create` and `connect`, and `connect` makes a new one: the old
+one stops working. In Puppeteer pass `defaultViewport: null`.
+
+A browser ends 60 seconds after its last client leaves, unless you set `keepAlive`. `endReason` and `endMessage` say why
+it ended, and `waitUntilRunning` throws `BrowserEndedError` when it did not start. A client whose connection drops can
+connect again with the same URL within those 60 seconds. `list()` also answers `limit`: how many your organization has
+open, and how many it may have at once.
+
 ### Errors and retries
 
 Every error is the API's `{error, code, hint, docs, fields, retryAfterS}` as an exception: `BadRequestError` (400,
 with `fields`), `AuthenticationError` (401), `PaymentRequiredError` (402: `no_credits`, `allocation_used`,
 `org_limit`), `PermissionDeniedError` (403), `NotFoundError` (404), `ConflictError` (409: `one_session`,
-`identity_busy`), `RateLimitError` (429, with `retryAfterS`), `ServerError` (5xx), `ConnectionError`, and
-`WaitTimeoutError` from `wait` (the task carries on). All extend `PilotfishError`.
+`identity_busy`, `browser_ended`), `RateLimitError` (429, with `retryAfterS`), `ServerError` (5xx), `ConnectionError`,
+`BrowserEndedError` from `browsers.waitUntilRunning`, and `WaitTimeoutError` from `wait` (the task carries on). All extend `PilotfishError`.
 
-A 429 is retried after its `retryAfterS` (it refused before anything was made, so a POST is safe to send again); a 5xx
-or a network failure is retried for reads only. `maxRetries` (default 2), `timeoutMs` (default 60 s per request).
+A 429 is retried after its `retryAfterS` (it refused before anything was made, so a POST is safe to send again), except
+`browser_limit`, which is raised at once: end a browser first. A 5xx or a network failure is retried for reads only. `maxRetries` (default 2), `timeoutMs` (default 60 s per request).
 
 ### Webhooks
 

@@ -140,6 +140,9 @@ task = pf.tasks.run("Top story on Hacker News right now, with its points")
 print(task["result"]["result"])
 ```
 
+Have a browser agent of your own? `pf.browsers.create()` starts a managed browser in pilotfish's cloud, and Playwright,
+Puppeteer or any CDP client connects to it: <https://pilotfish.gai.ventures/docs/browsers>.
+
 Docs: <https://pilotfish.gai.ventures/docs/sdk>. Sources: `packages/sdk` (TypeScript) and `sdks/python` (Python).
 
 ## What is here

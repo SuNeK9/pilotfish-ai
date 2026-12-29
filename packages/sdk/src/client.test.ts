@@ -2,7 +2,7 @@
 // retries (429 after retryAfterS whatever the method; 5xx and network failures for reads only), wait, stream, pages.
 import { describe, expect, it } from "vitest";
 import { Pilotfish } from "./client.js";
-import { AuthenticationError, BadRequestError, ConflictError, ConnectionError, NotFoundError, PaymentRequiredError, PilotfishError, RateLimitError, ServerError, WaitTimeoutError } from "./errors.js";
+import { AuthenticationError, BadRequestError, BrowserEndedError, ConflictError, ConnectionError, NotFoundError, PaymentRequiredError, PilotfishError, RateLimitError, ServerError, WaitTimeoutError } from "./errors.js";
 import { parseWebhook, signWebhook, verifyWebhook } from "./webhooks.js";
 import { SIGN_IN_WAYS, fieldsAnswer, signInOf, type QuestionReply } from "./types.js";
 
@@ -284,6 +284,66 @@ describe("webhooks", () => {
   it("matches the server's own signature (a fixed vector)", async () => {
     // HMAC-SHA256("secret", "1700000000.{}") as the server signs it (packages/server/src/webhooks.ts signWebhook).
     expect(await signWebhook("secret", "{}", 1_700_000_000)).toBe("t=1700000000,v1=b8569b78799ff9e3cbff0fc2d63a33a2b57f3282abd07c37ae5e8e7d79a5f163");
+  });
+});
+
+describe("managed browsers", () => {
+  const usage = { minutes: 2, proxyBytes: 0, browserUsd: 0.001667, proxyUsd: 0, captchaUsd: 0, totalUsd: 0.001667 };
+  const brw = (o: Record<string, unknown> = {}) => ({ id: "brw_1", status: "starting", endReason: null, endMessage: null, createdAt: 1, clients: 0, ip: { kind: "default" }, metadata: {}, usage, ...o });
+
+  it("starts one with what was asked, and nothing when nothing was", async () => {
+    const s = scripted([() => json(brw({ connectUrl: "wss://api.example/browsers/brw_1/connect?token=t" }), 201), () => json(brw({ connectUrl: "wss://x" }), 201)]);
+    const b = await s.client().browsers.create({ ip: "custom", maxMinutes: 30, startUrl: "https://books.example/", metadata: { job: "prices" } });
+    expect(b.connectUrl).toBe("wss://api.example/browsers/brw_1/connect?token=t");
+    expect(s.calls[0]).toMatchObject({ method: "POST", body: { ip: "custom", maxMinutes: 30, startUrl: "https://books.example/", metadata: { job: "prices" } } });
+    expect(s.calls[0]!.url.pathname).toBe("/browsers");
+    await s.client().browsers.create();
+    expect(s.calls[1]!.body).toEqual({});
+  });
+
+  it("lists by status and labels, with the limit, and walks every page", async () => {
+    const limit = { open: 1, max: 3 };
+    const s = scripted([() => json({ browsers: [brw()], nextCursor: null, limit }), () => json({ browsers: [brw()], nextCursor: "c2", limit }), () => json({ browsers: [brw({ id: "brw_2" })], nextCursor: null, limit })]);
+    const page = await s.client().browsers.list({ status: "running", metadata: { job: "prices", shop: "12" }, limit: 10 });
+    expect(page).toMatchObject({ items: [{ id: "brw_1" }], nextCursor: null, limit });
+    expect(Object.fromEntries(s.calls[0]!.url.searchParams)).toEqual({ mine: "1", status: "running", "metadata.job": "prices", "metadata.shop": "12", limit: "10" });
+    const ids: string[] = [];
+    for await (const b of s.client().browsers.iterate({ metadata: { job: "prices" } })) ids.push(b.id);
+    expect(ids).toEqual(["brw_1", "brw_2"]);
+    expect(Object.fromEntries(s.calls[2]!.url.searchParams)).toEqual({ mine: "1", "metadata.job": "prices", cursor: "c2" });
+  });
+
+  it("makes a new connect URL, ends one, and reads one and what it used", async () => {
+    const s = scripted([() => json({ id: "brw_1", connectUrl: "wss://new", expiresAt: 9 }), () => json(brw({ status: "ended", endReason: "released" })), () => json(brw({ events: [{ type: "created", at: 1 }] })), () => json({ id: "brw_1", status: "ended", usage })]);
+    const { browsers } = s.client();
+    expect((await browsers.connect("brw_1")).connectUrl).toBe("wss://new");
+    expect((await browsers.end("brw_1")).endReason).toBe("released");
+    expect((await browsers.get("brw_1")).events).toEqual([{ type: "created", at: 1 }]);
+    expect(await browsers.usage("brw_1")).toEqual(usage);
+    expect(s.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["POST /browsers/brw_1/connect", "DELETE /browsers/brw_1", "GET /browsers/brw_1", "GET /browsers/brw_1/usage"]);
+  });
+
+  it("waits until it runs; one that did not start or is over throws, with why", async () => {
+    const s = scripted([() => json(brw()), () => json(brw({ status: "running" }))]);
+    expect((await s.client().browsers.waitUntilRunning("brw_1", { pollMs: 1 })).status).toBe("running");
+    const failed = scripted([() => json(brw({ status: "failed", endReason: "failed_to_start", endMessage: "No machine was free to open it in time." }))]);
+    const err = await failed.client().browsers.waitUntilRunning("brw_1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BrowserEndedError);
+    expect(err).toMatchObject({ code: "failed_to_start", message: "No machine was free to open it in time.", body: { id: "brw_1" } });
+    const slow = scripted([() => json(brw()), () => json(brw())]);
+    await expect(slow.client().browsers.waitUntilRunning("brw_1", { timeoutMs: 0 })).rejects.toBeInstanceOf(WaitTimeoutError);
+  });
+
+  it("types its refusals: too many open (at once, with no retry), every one in use (retried), over already", async () => {
+    const full = scripted([() => json({ error: "You have 3 open.", code: "browser_limit", limit: 3, retryAfterS: 30 }, 429)]);
+    const err = await full.client().browsers.create().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect(err).toMatchObject({ code: "browser_limit", retryAfterS: 30, body: { limit: 3 } });
+    expect(full.calls).toHaveLength(1);
+    const busy = scripted([() => json({ error: "In use.", code: "browsers_busy", retryAfterS: 0 }, 429), () => json({ error: "Too fast.", code: "rate_limited", retryAfterS: 0 }, 429), () => json(brw({ connectUrl: "wss://x" }), 201)]);
+    expect((await busy.client().browsers.create()).id).toBe("brw_1");
+    const over = scripted([() => json({ error: "It has ended.", code: "browser_ended" }, 409)]);
+    await expect(over.client().browsers.connect("brw_1")).rejects.toBeInstanceOf(ConflictError);
   });
 });
 

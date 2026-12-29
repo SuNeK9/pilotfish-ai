@@ -46,11 +46,11 @@ export class AuthenticationError extends PilotfishError {}
 export class PaymentRequiredError extends PilotfishError {}
 /** 403: not allowed for this key or person (`admins_only`, `shared_project`…). */
 export class PermissionDeniedError extends PilotfishError {}
-/** 404: no such task, batch or identity, or not one this key may see. */
+/** 404: no such task, batch, browser or identity, or not one this key may see. */
 export class NotFoundError extends PilotfishError {}
-/** 409: a task is already running (`one_session`, `identity_busy`), or the thing is not in a state for that. */
+/** 409: a task is already running (`one_session`, `identity_busy`), a browser is over (`browser_ended`), or the thing is not in a state for that. */
 export class ConflictError extends PilotfishError {}
-/** 429: too many requests or tasks waiting (`rate_limited`, `queue_full`, `start_rate`); `retryAfterS` says when to try again. */
+/** 429: too many requests or tasks waiting (`rate_limited`, `queue_full`, `start_rate`), or browsers open (`browser_limit`, `browsers_busy`); `retryAfterS` says when to try again. */
 export class RateLimitError extends PilotfishError {}
 /** 5xx: the server failed. Safe to retry a read. */
 export class ServerError extends PilotfishError {}
@@ -64,6 +64,12 @@ export class ConnectionError extends PilotfishError {
 export class WaitTimeoutError extends PilotfishError {
   constructor(message: string) {
     super(0, { error: message, code: "wait_timeout" });
+  }
+}
+/** `browsers.waitUntilRunning()`: the browser is over (it did not start, or ended). `code` is its `endReason`, `body` the browser. */
+export class BrowserEndedError extends PilotfishError {
+  constructor(browser: { id: string; endReason: string | null; endMessage: string | null }) {
+    super(0, { ...browser, code: browser.endReason ?? "browser_ended" }, browser.endMessage || `Browser ${browser.id} is over.`);
   }
 }
 

@@ -10,6 +10,7 @@ from .types import SIGN_IN_WAYS
 from ._version import __version__
 from .client import (
     AsyncBatches,
+    AsyncBrowsers,
     AsyncConnectors,
     AsyncErrands,
     AsyncIdentities,
@@ -19,6 +20,7 @@ from .client import (
     AsyncTasks,
     AsyncUsageApi,
     Batches,
+    Browsers,
     Connectors,
     Errands,
     Identities,
@@ -31,6 +33,7 @@ from .client import (
 from .errors import (
     AuthenticationError,
     BadRequestError,
+    BrowserEndedError,
     ConflictError,
     ConnectionError,
     NotFoundError,
@@ -61,6 +64,7 @@ __all__ = [
     "UsageApi",
     "Connectors",
     "Errands",
+    "Browsers",
     "AsyncTasks",
     "AsyncBatches",
     "AsyncIdentities",
@@ -69,6 +73,7 @@ __all__ = [
     "AsyncUsageApi",
     "AsyncConnectors",
     "AsyncErrands",
+    "AsyncBrowsers",
     "Page",
     "DownloadedFile",
     "DEFAULT_BASE_URL",
@@ -94,5 +99,6 @@ __all__ = [
     "ServerError",
     "ConnectionError",
     "WaitTimeoutError",
+    "BrowserEndedError",
     "error_for",
 ]

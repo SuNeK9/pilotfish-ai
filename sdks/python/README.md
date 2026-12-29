@@ -250,6 +250,38 @@ skills the Builder works by, with the lessons they have learned). A `tool` messa
 `ms`. A repair or a new tool on pilotfish's own connectors is for super admins; on your project's, for whoever can
 edit it.
 
+## Managed browsers
+
+A cloud browser your own code drives. `create` answers with a `connectUrl` that Playwright or any CDP client connects
+to. No agent and no model runs: you pay for the browser's time and what it uses.
+Limits, prices and every end reason: [Managed browsers](https://pilotfish.gai.ventures/docs/browsers).
+
+```python
+from playwright.sync_api import sync_playwright
+
+b = pf.browsers.create(metadata={"job": "prices"})
+try:
+    pf.browsers.wait_until_running(b["id"])
+    with sync_playwright() as p:
+        browser = p.chromium.connect_over_cdp(b["connectUrl"])
+        page = browser.contexts[0].pages[0]  # the first page: it has the identity, the saved login and the recording
+        page.goto("https://example.com")
+        print(page.title())
+finally:
+    pf.browsers.end(b["id"])  # closing your client only disconnects it
+```
+
+`browsers`: `create`, `get`, `list`, `iterate`, `connect`, `end`, `usage` and `wait_until_running`. `create` takes `ip`
+(as on a task), `country`, `profile` (a saved login), `startUrl`, `viewport`, `keepAlive`, `maxMinutes` (60; up to
+360), `solveCaptchas`, `blockAds`, `record` and `metadata` (your own labels, which `list(metadata=...)` finds). Treat
+`connectUrl` as a password. It is only in the answers of `create` and `connect`, and `connect` makes a new one: the old
+one stops working.
+
+A browser ends 60 seconds after its last client leaves, unless you set `keepAlive`. `endReason` and `endMessage` say why
+it ended, and `wait_until_running` raises `BrowserEndedError` when it did not start. A client whose connection drops can
+connect again with the same URL within those 60 seconds. `list().limit` is how many your organization has open, and how
+many it may have at once.
+
 ## Usage
 
 ```python
@@ -268,12 +300,13 @@ Every API error is raised as its class, with the API's `code`, `hint`, `docs`, `
 | `AuthenticationError` | 401 | no key, a wrong or revoked one |
 | `PaymentRequiredError` | 402 | `no_credits`, `allocation_used`, `org_limit` |
 | `PermissionDeniedError` | 403 | `admins_only` |
-| `NotFoundError` | 404, 410 | no such task, batch or identity |
-| `ConflictError` | 409 | `one_session`, `identity_busy`, `shared_project` |
-| `RateLimitError` | 429 | `rate_limited`, `queue_full`, `start_rate` |
+| `NotFoundError` | 404, 410 | no such task, batch, browser or identity |
+| `ConflictError` | 409 | `one_session`, `identity_busy`, `shared_project`, `browser_ended` |
+| `RateLimitError` | 429 | `rate_limited`, `queue_full`, `start_rate`, `browser_limit`, `browsers_busy` |
 | `ServerError` | 5xx | |
 | `ConnectionError` | (0) | no answer: the network, or the client's timeout |
 | `WaitTimeoutError` | (0) | `wait()` gave up; the task carries on |
+| `BrowserEndedError` | (0) | `browsers.wait_until_running()`: it did not start, or is over |
 
 All are `PilotfishError`s.
 
@@ -289,7 +322,7 @@ except PilotfishError as e:
 ```
 
 The client retries by itself: a 429 for any request, after its `retryAfterS` (or `Retry-After`, at most 60 s), since
-nothing was made; a 5xx or a network failure only for reads (GET), so a task is never started twice. `max_retries`
+nothing was made (but `browser_limit` is raised at once: end a browser first); a 5xx or a network failure only for reads (GET), so a task is never started twice. `max_retries`
 (default 2) sets how many tries follow the first.
 
 ## Webhooks
@@ -376,6 +409,7 @@ b = LocalBrowser.start(on_question=on_question)
 
 - SDK documentation: <https://pilotfish.gai.ventures/docs/sdk>
 - REST API reference: <https://pilotfish.gai.ventures/docs/api>
+- Managed browsers, for a browser agent of your own: <https://pilotfish.gai.ventures/docs/browsers>
 - Source: <https://github.com/gAI-ventures/pilotfish-ai/tree/main/sdks/python>
 
 MIT licensed.

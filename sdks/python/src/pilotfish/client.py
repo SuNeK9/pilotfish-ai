@@ -17,9 +17,11 @@ import httpx
 
 from . import _core
 from ._core import CONTINUE_TEXT, DEFAULT_BASE_URL, DownloadedFile, Page, enc
-from .errors import ConnectionError, WaitTimeoutError
+from .errors import BrowserEndedError, ConnectionError, WaitTimeoutError
 from .types import (
     Batch,
+    BrowserConnection,
+    BrowserUsage,
     BuilderSession,
     Connector,
     ConnectorCall,
@@ -32,6 +34,7 @@ from .types import (
     Identity,
     IdentityLogin,
     LoginLink,
+    ManagedBrowser,
     SavedTask,
     Schedule,
     SessionFile,
@@ -52,6 +55,7 @@ __all__ = [
     "UsageApi",
     "Connectors",
     "Errands",
+    "Browsers",
     "AsyncTasks",
     "AsyncBatches",
     "AsyncIdentities",
@@ -60,6 +64,7 @@ __all__ = [
     "AsyncUsageApi",
     "AsyncConnectors",
     "AsyncErrands",
+    "AsyncBrowsers",
     "Page",
     "DownloadedFile",
     "DEFAULT_BASE_URL",
@@ -107,7 +112,7 @@ class Pilotfish:
     Args:
         api_key: An API key (``pf_...``, Org settings → API keys). Default: the ``PILOTFISH_API_KEY`` environment variable.
         base_url: Default: ``PILOTFISH_BASE_URL``, else https://pilotfish-be.gai.ventures.
-        max_retries: Tries after the first for a 429 (after its ``retryAfterS``), a 5xx or a network failure on a read.
+        max_retries: Tries after the first for a 429 (after its ``retryAfterS``; not ``browser_limit``), a 5xx or a network failure on a read.
         timeout: Per-request timeout, seconds.
         http_client: Your own ``httpx.Client`` (proxies, tests). It is not closed by ``close()``.
     """
@@ -133,6 +138,7 @@ class Pilotfish:
         self.usage = UsageApi(self)
         self.connectors = Connectors(self)
         self.errands = Errands(self)
+        self.browsers = Browsers(self)
 
     def request(self, method: str, path: str, body: Any = None, query: Optional[Query] = None) -> Any:
         """One API call: JSON in and out, typed errors, retries on 429 (after its ``retryAfterS``) and, for reads, on
@@ -610,6 +616,69 @@ class Errands:
         self._c.request("DELETE", f"/errands/{enc(id)}/schedule")
 
 
+class Browsers:
+    """Managed browsers: a cloud browser your own code drives. ``create`` answers with a ``connectUrl`` that Playwright
+    or any CDP client connects to; no agent and no model runs. Closing your client only disconnects it: ``end`` ends
+    the browser."""
+
+    def __init__(self, client: Pilotfish) -> None:
+        self._c = client
+
+    def create(self, browser: Optional[Mapping[str, Any]] = None, **fields: Any) -> ManagedBrowser:
+        """Start one (fields: ``pilotfish.types.BrowserRequest``, all optional). It answers at once, usually before the
+        browser is open: connecting waits for it (up to 5 min, so give your client a longer timeout than its default),
+        or call ``wait_until_running`` first. With as many open as your organization may have, it raises RateLimitError
+        ``browser_limit`` at once: end one first."""
+        return self._c.request("POST", "/browsers", _core.body(browser, fields))
+
+    def get(self, id: str) -> ManagedBrowser:
+        """One browser, with its events."""
+        return self._c.request("GET", f"/browsers/{enc(id)}")
+
+    def list(self, *, status: Optional[str] = None, metadata: Optional[Mapping[str, str]] = None, project_id: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None) -> Page[ManagedBrowser]:
+        """Your browsers, newest first (a key: the ones it started), optionally only those with all of these labels
+        (``metadata``). One page, with ``limit`` (how many are open, and may be); ``iterate`` walks them all."""
+        r = self._c.request("GET", "/browsers", query=_core.browsers_query(status, metadata, project_id, limit, cursor))
+        return Page(r["browsers"], r.get("nextCursor"), limit=r.get("limit"))
+
+    def iterate(self, *, status: Optional[str] = None, metadata: Optional[Mapping[str, str]] = None, project_id: Optional[str] = None, limit: Optional[int] = None) -> Iterator[ManagedBrowser]:
+        """Every browser, page after page."""
+        cursor: Optional[str] = None
+        while True:
+            page = self.list(status=status, metadata=metadata, project_id=project_id, limit=limit, cursor=cursor)
+            yield from page.items
+            cursor = page.next_cursor
+            if not cursor:
+                return
+
+    def connect(self, id: str) -> BrowserConnection:
+        """A new connect URL. Every earlier one stops working, and a client connected with one is disconnected. The
+        pages stay open."""
+        return self._c.request("POST", f"/browsers/{enc(id)}/connect", {})
+
+    def end(self, id: str) -> ManagedBrowser:
+        """End it. Safe to call again: a browser that is over answers as it is."""
+        return self._c.request("DELETE", f"/browsers/{enc(id)}")
+
+    def usage(self, id: str) -> BrowserUsage:
+        """What it has used so far, and what that costs."""
+        return self._c.request("GET", f"/browsers/{enc(id)}/usage")["usage"]
+
+    def wait_until_running(self, id: str, *, timeout: Optional[float] = 300.0, poll_interval: float = 0.5) -> ManagedBrowser:
+        """Wait until the browser is open. Raises BrowserEndedError when it did not start or is over (``code`` says why),
+        and WaitTimeoutError after ``timeout`` seconds (default 5 min; the browser carries on)."""
+        until = _deadline(timeout)
+        while True:
+            b = self.get(id)
+            if b.get("status") == "running":
+                return b
+            if b.get("status") != "starting":
+                raise BrowserEndedError(b)
+            if _past(until):
+                raise WaitTimeoutError(f"Browser {id} is still starting: wait again, or end it.")
+            _sleep(poll_interval)
+
+
 class UsageApi:
     """Spending: yours (a key: its own), by kind, day, model and task, and what is left of an allowance."""
 
@@ -649,6 +718,7 @@ class AsyncPilotfish:
         self.usage = AsyncUsageApi(self)
         self.connectors = AsyncConnectors(self)
         self.errands = AsyncErrands(self)
+        self.browsers = AsyncBrowsers(self)
 
     async def request(self, method: str, path: str, body: Any = None, query: Optional[Query] = None) -> Any:
         """One API call (see ``Pilotfish.request``)."""
@@ -1041,6 +1111,54 @@ class AsyncErrands:
 
     async def delete_schedule(self, id: str) -> None:
         await self._c.request("DELETE", f"/errands/{enc(id)}/schedule")
+
+
+class AsyncBrowsers:
+    """As ``Browsers``, every call awaited."""
+
+    def __init__(self, client: AsyncPilotfish) -> None:
+        self._c = client
+
+    async def create(self, browser: Optional[Mapping[str, Any]] = None, **fields: Any) -> ManagedBrowser:
+        return await self._c.request("POST", "/browsers", _core.body(browser, fields))
+
+    async def get(self, id: str) -> ManagedBrowser:
+        return await self._c.request("GET", f"/browsers/{enc(id)}")
+
+    async def list(self, *, status: Optional[str] = None, metadata: Optional[Mapping[str, str]] = None, project_id: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None) -> Page[ManagedBrowser]:
+        r = await self._c.request("GET", "/browsers", query=_core.browsers_query(status, metadata, project_id, limit, cursor))
+        return Page(r["browsers"], r.get("nextCursor"), limit=r.get("limit"))
+
+    async def iterate(self, *, status: Optional[str] = None, metadata: Optional[Mapping[str, str]] = None, project_id: Optional[str] = None, limit: Optional[int] = None) -> AsyncIterator[ManagedBrowser]:
+        cursor: Optional[str] = None
+        while True:
+            page = await self.list(status=status, metadata=metadata, project_id=project_id, limit=limit, cursor=cursor)
+            for b in page.items:
+                yield b
+            cursor = page.next_cursor
+            if not cursor:
+                return
+
+    async def connect(self, id: str) -> BrowserConnection:
+        return await self._c.request("POST", f"/browsers/{enc(id)}/connect", {})
+
+    async def end(self, id: str) -> ManagedBrowser:
+        return await self._c.request("DELETE", f"/browsers/{enc(id)}")
+
+    async def usage(self, id: str) -> BrowserUsage:
+        return (await self._c.request("GET", f"/browsers/{enc(id)}/usage"))["usage"]
+
+    async def wait_until_running(self, id: str, *, timeout: Optional[float] = 300.0, poll_interval: float = 0.5) -> ManagedBrowser:
+        until = _deadline(timeout)
+        while True:
+            b = await self.get(id)
+            if b.get("status") == "running":
+                return b
+            if b.get("status") != "starting":
+                raise BrowserEndedError(b)
+            if _past(until):
+                raise WaitTimeoutError(f"Browser {id} is still starting: wait again, or end it.")
+            await _asleep(poll_interval)
 
 
 class AsyncUsageApi:

@@ -281,6 +281,118 @@ class BatchRequest(TypedDict, total=False):
     webhookUrl: str
 
 
+class Viewport(TypedDict):
+    width: int
+    height: int
+
+
+class BrowserRequest(TypedDict, total=False):
+    """POST /browsers. Every field is optional."""
+
+    #: The IP to browse from: "default", "custom", an "ip_..." id or "direct".
+    #: Every choice: https://pilotfish.gai.ventures/docs/browsers
+    ip: str
+    #: Two letters ("us", "in"). Not with "direct"; with a custom IP, only its own country.
+    country: str
+    #: A consistent real-browser identity (default True). While on, console messages and page errors do not reach your client.
+    stealth: bool
+    #: A saved login to open signed in with: "idn_..." or "cred_..."; in Personal, "default" or the login's account name.
+    profile: str
+    projectId: str
+    #: Width 320 to 2560, height 240 to 1600.
+    viewport: Viewport
+    startUrl: str
+    #: Stay open with no client connected (up to 10 min at a time). Otherwise it ends 60 s after the last client leaves.
+    keepAlive: bool
+    #: 1 to 360, counted from when it was asked for. Default 60.
+    maxMinutes: int
+    solveCaptchas: bool
+    blockAds: bool
+    record: bool
+    #: Your own labels, up to 20: ``list`` finds browsers by them.
+    metadata: Dict[str, str]
+
+
+#: Billed only while "running". "failed": it never opened, and nothing was charged.
+BrowserStatus = Literal["starting", "running", "ended", "failed"]
+
+
+class BrowserIp(TypedDict, total=False):
+    """``kind`` is "default" until it opens with nothing chosen, then what it really is."""
+
+    kind: str
+    id: str
+    country: str
+
+
+class BrowserUsage(TypedDict, total=False):
+    minutes: int
+    #: Bytes that are charged by the GB.
+    proxyBytes: int
+    #: Bytes over a custom IP: never charged.
+    customIpBytes: int
+    browserUsd: float
+    proxyUsd: float
+    captchaUsd: float
+    totalUsd: float
+
+
+class ManagedBrowser(TypedDict, total=False):
+    """A managed browser. Times are epoch ms. ``endReason``: "released", "disconnected", "idle", "timeout",
+    "out_of_credits", "machine_lost", "custom_ip_down", "traffic_limit", "memory_limit", "failed_to_start" or "blocked";
+    ``endMessage`` says it in a sentence."""
+
+    id: str
+    status: BrowserStatus
+    endReason: Optional[str]
+    endMessage: Optional[str]
+    createdAt: int
+    startedAt: Optional[int]
+    connectedAt: Optional[int]
+    #: When ``maxMinutes`` runs out.
+    expiresAt: int
+    endedAt: Optional[int]
+    #: Present while it is due to end (credits running out, its machine being replaced).
+    endingAt: int
+    endingReason: str
+    #: How many clients are connected now.
+    clients: int
+    ip: BrowserIp
+    viewport: Optional[Viewport]
+    stealth: bool
+    keepAlive: bool
+    maxMinutes: int
+    solveCaptchas: bool
+    blockAds: bool
+    record: bool
+    startUrl: str
+    profile: str
+    metadata: Dict[str, str]
+    projectId: str
+    keyId: str
+    userId: str
+    via: str
+    #: A page to watch it on, and the same with the mouse and keyboard. None once it is over.
+    liveUrl: Optional[str]
+    controlUrl: Optional[str]
+    #: ``{"url", "mp4Url"}`` once it is over and was recorded.
+    replay: Optional[Dict[str, str]]
+    captchas: Dict[str, int]
+    usage: BrowserUsage
+    #: Only from ``create``: the address your client connects to. Treat it as a password.
+    connectUrl: str
+    #: Only from ``get``: ``{"type", "at", ...}``, oldest first.
+    events: List[Dict[str, Any]]
+
+
+class BrowserConnection(TypedDict):
+    """A new connect URL. ``expiresAt`` is epoch ms."""
+
+    id: str
+    connectUrl: str
+    expiresAt: int
+
+
 class BatchItem(TypedDict, total=False):
     index: int
     task: str
