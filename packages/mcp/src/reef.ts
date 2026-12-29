@@ -23,6 +23,21 @@ export interface ReefCase {
 
 export const REEF_DIR = fileURLToPath(new URL("../../../reef/", import.meta.url));
 
+/** The page without its scripts' text: what is on it before anything runs. Not a sanitizer. */
+export function withoutScripts(html: string): string {
+  const low = html.toLowerCase();
+  let out = "", at = 0;
+  for (;;) {
+    const open = low.indexOf("<script", at);
+    if (open < 0) return out + html.slice(at);
+    out += html.slice(at, open);
+    const close = low.indexOf("</script", open);
+    const end = close < 0 ? -1 : low.indexOf(">", close);
+    if (end < 0) return out;
+    at = end + 1;
+  }
+}
+
 /** A case's problems, in words a contributor can act on; empty when it is well formed. */
 export function reefProblems(c: ReefCase): string[] {
   const out: string[] = [];
@@ -33,7 +48,7 @@ export function reefProblems(c: ReefCase): string[] {
   // Self-contained: a case must give the same answer on every machine, with no network.
   if (/(?:src|href|action)\s*=\s*["']?\s*(?:https?:)?\/\/|\b(?:fetch|importScripts)\s*\(|\bimport\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/i.test(c.html)) out.push("page.html must not reach the network");
   if (c.html.length > 40_000) out.push("page.html must stay under 40,000 characters");
-  if (typeof c.expect === "string" && c.expect && new RegExp(`>[^<]*${c.expect.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(c.html.replace(/<script[\s\S]*?<\/script>/gi, ""))) out.push("the expected text must not be on the page before the steps run");
+  if (typeof c.expect === "string" && c.expect && new RegExp(`>[^<]*${c.expect.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(withoutScripts(c.html))) out.push("the expected text must not be on the page before the steps run");
   return out;
 }
 

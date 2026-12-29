@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { readReef, reefProblems, type ReefCase } from "./reef.js";
+import { readReef, reefProblems, withoutScripts, type ReefCase } from "./reef.js";
 
 const good: ReefCase = { slug: "a-page", title: "t", by: "someone", why: "w", steps: [{ click: "Go" }], expect: "Done", html: "<button>Go</button>" };
 
 describe("the reef's cases", () => {
   it.each(readReef().map((c) => [c.slug, c] as const))("%s is well formed", (_slug, c) => {
     expect(reefProblems(c)).toEqual([]);
+  });
+
+  it("sets scripts aside before it looks for the expected text", () => {
+    expect(withoutScripts("<p>a</p><SCRIPT type=x>Done</script ><p>b</p><script>never closed")).toBe("<p>a</p><p>b</p>");
+    expect(reefProblems({ ...good, html: "<script>out.textContent = '>Done'</script\t><button>Go</button>" })).toEqual([]);
   });
 
   it("says what is wrong with a case", () => {

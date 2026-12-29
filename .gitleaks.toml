@@ -1,0 +1,14 @@
+# The secret scan's settings (.github/workflows/ci.yml). Exceptions are exact made-up values, never a file or a pattern:
+# a real key next to one of them still fails.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up keys and passwords the tests type into their own pages and stand-in servers"
+regexTarget = "secret"
+regexes = [
+  '''^tk_8f3a9c2b7e1d4f60a5b9$''',
+  '''^pf_test-key-0123456789abcdef$''',
+  '''^pf_wrong-key-0123456789abcdef$''',
+  '''^Zq9longSecret$''',
+]

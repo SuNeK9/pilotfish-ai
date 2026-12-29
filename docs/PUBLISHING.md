@@ -13,7 +13,8 @@ Three npm packages and one Python package are built from this repository:
 
 1. Open a pull request that raises `version` in `packages/<name>/release.json` and moves the notes under "Unreleased" in
    `CHANGELOG.md` to a section headed `## <npm name> <version>`.
-2. A maintainer reviews and merges it. That merge is the release: the workflow below publishes it.
+2. A maintainer reviews and merges it. The workflow below builds and tests the version, then waits.
+3. A maintainer approves the `npm` environment on that run. That publishes it.
 
 Any other merge publishes nothing. `.github/workflows/publish.yml` runs on every push to `main`:
 
@@ -23,7 +24,9 @@ Any other merge publishes nothing. `.github/workflows/publish.yml` runs on every
    (only modules listed in `packages/mcp/bundle.json` ship, no model SDK ships, the README's tools and settings tables
    match the server); then what would ship is compared with the latest on npm.
 3. **Pack and test the installed package**, as a user would install it.
-4. **Publish** to npm, only when a release was asked for and step 2 found a change, with npm trusted publishing and provenance (no stored token).
+4. **Publish** to npm, only when a release was asked for and step 2 found a change, with npm trusted publishing and
+   provenance (no stored token). A job of its own, after a maintainer's approval: it installs no dependency and runs
+   none of the built code, so nothing in the build can publish.
 5. **List** the version in the MCP Registry (`scripts/mcp-registry.mjs`, GitHub OIDC login).
 6. **Release** it on GitHub: a release and tag `<package>-v<version>` (`mcp-v0.1.70`), linking the npm version. It never
    fails the publish, and a version that already has its release is left alone.

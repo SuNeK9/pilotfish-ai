@@ -16,7 +16,7 @@ from opening it to finishing its steps, measured on every pull request in a real
 
 Tokens are characters divided by four, a rough guide: the real count depends on the model.
 
-- A pull request that makes a page more than 2% dearer, or adds a call, fails until the new number is accepted on purpose.
+- A pull request that makes a page dearer by more than 2% plus 200 characters (about 50 tokens), or adds a call, fails until the new number is accepted on purpose.
 - Made one cheaper? Run `npm run reef:update` and commit the result.
 
 These are small test pages, made to compare pilotfish with itself over time. For comparisons with other tools on real

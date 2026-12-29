@@ -8,16 +8,19 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-/** Growth a page may show before the check fails: small wording changes are not a regression. */
-export const SLACK = 0.02;
+/**
+ * Growth a page may show before the check fails: 2%, plus 200 characters (about 50 tokens). The fixed part is there
+ * because a read can land just before or just after a page redraws, depending on the machine.
+ */
+export const SLACK = { share: 0.02, chars: 200 };
 
 export function compare(before, now, slack = SLACK) {
   const worse = [], better = [], added = [];
   for (const [slug, c] of Object.entries(now)) {
     const b = before[slug];
     if (!b) added.push(slug);
-    else if (c.calls > b.calls || c.chars > b.chars * (1 + slack)) worse.push(slug);
-    else if (c.calls < b.calls || c.chars < b.chars * (1 - slack)) better.push(slug);
+    else if (c.calls > b.calls || c.chars > b.chars * (1 + slack.share) + slack.chars) worse.push(slug);
+    else if (c.calls < b.calls || c.chars < b.chars * (1 - slack.share) - slack.chars) better.push(slug);
   }
   return { worse, better, added, gone: Object.keys(before).filter((s) => !now[s]) };
 }
