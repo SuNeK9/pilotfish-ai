@@ -172,6 +172,9 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
         case "/acct":
           // A signed-out account page: its "sign in" and links that only name an account.
           return html(page("Your Account", `<a href="/id">Hello, sign in<br>Account &amp; Lists</a><h1>Your Account</h1><p><a href="/orders">Your Orders</a></p><p><a href="/security">Login &amp; security: edit login, name and mobile number</a></p><p><a href="/seller">Your seller account</a></p><p><a href="/close">Close your account</a></p>`));
+        case "/puzzle":
+          // A check after the sign-in: with ?login, beside the site's password form.
+          return html(page("Just a moment", `<h1>One more step</h1><p>Move the piece into the gap.</p><canvas width="300" height="160" style="border:1px solid #888"></canvas>${url.searchParams.has("login") ? `<form method="post" action="/pass"><label for="u">Email</label><input id="u" name="who" type="email"><label for="p">Password</label><input id="p" name="password" type="password"><button>Sign in</button></form>` : ""}`));
         case "/pop":
           // The site's button opens its sign-in in a dialog on the same page.
           return html(page("Shop", `<h1>Deals</h1><button type="button" onclick="document.getElementById('d').hidden=false">Login / Sign up</button><a href="/partner">Partner login</a><div id="d" role="dialog" aria-modal="true" hidden><form method="post" action="/send"><label for="m">Mobile number</label><input id="m" name="mobile" type="tel" maxlength="10"><button>Get OTP</button></form></div>`));
@@ -349,6 +352,25 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
       expect(r.success).toBe(true);
       await p.close();
     }, 120_000);
+
+  // 30 Dec, a real run: an "I am human" box was put to the person as an email and password form.
+  for (const c of [
+    { name: "nothing to type: the browser only", at: "/puzzle", login: undefined },
+    { name: "beside a password form: the login too", at: "/puzzle?login=1", login: true },
+  ])
+    it(`a check asks for a login only where its page has the form (${c.name})`, async () => {
+      reset();
+      const p = await browser.newPage();
+      await p.navigate(`${origin}${c.at}`);
+      const asked: InterventionRequest[] = [];
+      const { client } = scripted((_s, turn) => (turn === 0 ? [{ name: "ask_user", input: { kind: "check", question: "The site shows a piece to move into a gap before it goes on." } }] : done("asked", false)));
+      await agentFor(p, client, { onIntervention: async (req: InterventionRequest) => (asked.push(req), { status: "done" as const }) }).run("read the name on my account");
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({ category: "captcha", needs: "solve_in_live_view" });
+      expect(asked[0]!.acceptsCredentials).toBe(c.login);
+      expect(/sign in there/.test(asked[0]!.message)).toBe(!!c.login);
+      await p.close();
+    }, 60_000);
 
   it("a page with only other people's sign-ins: none is pressed, and only those are offered", async () => {
     reset();

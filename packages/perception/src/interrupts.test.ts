@@ -836,6 +836,30 @@ describe("checks drawn in a page's own markup (29 Nov)", () => {
     expect(oneButton(classify({ url: "https://shop.test/check", snapshot: two }).signals)).toBe(false);
   });
 
+  const tickBox = (label: string) => E("label", {}, [E("input", { type: "checkbox", name: "human" }, [], { rect: { x: 480, y: 260, width: 18, height: 18 } }), label], { rect: { x: 480, y: 255, width: 160, height: 28 } });
+  const ticked = (s: string[]) => s.some((x) => x.startsWith("tick-box robot check"));
+
+  it("a site's own 'I am human' box to tick is a bot check, under the site's header and at a sign-in address too (30 Dec)", () => {
+    const search = E("form", { role: "search" }, [E("input", { type: "text", name: "k", placeholder: "Search" }), btn("Go")]);
+    for (const label of ["I am human", "I'm not a robot", "Verify you are human", "Confirm that I am not a bot"]) {
+      const p = S("https://shop.test/checkpoint/continue", [search, E("p", {}, ["Check the box to continue."]), E("form", { action: "/ok" }, [tickBox(label), btn("Continue shopping")]), E("a", { href: "/privacy" }, ["Privacy Notice"])]);
+      const r = classify({ url: "https://shop.test/checkpoint/continue", snapshot: p });
+      expect(r, label).toMatchObject({ category: "bot_challenge", blocking: true, needs: "solve_in_live_view" });
+      expect(ticked(r.signals), label).toBe(true);
+    }
+    const auth = S("https://shop.test/login", [E("form", {}, [tickBox("I am human"), btn("Continue")])]);
+    expect(ticked(classify({ url: "https://shop.test/login", snapshot: auth }).signals)).toBe(true);
+  });
+
+  it("a box of a form that also takes text, or one that says something else, is no tick-box check", () => {
+    const signup = S("https://shop.test/contact", [E("form", {}, [E("input", { type: "text", name: "name" }), tickBox("I'm not a robot"), btn("Send")])]);
+    expect(ticked(classify({ url: "https://shop.test/contact", snapshot: signup }).signals)).toBe(false);
+    for (const label of ["I agree to the terms", "Remember me", "I am human and I accept the terms of sale", "Human resources"]) {
+      const p = S("https://shop.test/a", [E("form", {}, [tickBox(label), btn("Continue")])]);
+      expect(ticked(classify({ url: "https://shop.test/a", snapshot: p }).signals), label).toBe(false);
+    }
+  });
+
   it("a text CAPTCHA in any form: by its words, or by a picture and a field both named for one", () => {
     const pic = (src: string) => E("img", { src }, [], { rect: { x: 400, y: 200, width: 200, height: 70 } });
     const words = S("https://shop.test/verify", [E("p", {}, ["Enter the letters shown in the picture"]), pic("/img/a8f3.png"), E("input", { name: "answer", type: "text" }), btn("Submit")]);

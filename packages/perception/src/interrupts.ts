@@ -1167,6 +1167,8 @@ function inPageWidget(px: InterruptNode, m: Model): Pick<Hit, "inPage" | "rect" 
 
 /** The label of a robot check's only button ("Continue shopping", "I'm not a robot" as a plain button), whole (the built-in's ROBOT_BUTTON, browser/hosted/page-checks.ts: kept the same). */
 export const ROBOT_BUTTON_LABEL = /^(continue( shopping| browsing| to (the )?(site|page|website))?|i'?m not a robot|i am not a robot|i'?m not a bot|i am not a bot|i'?m (a )?human|i am (a )?human|verify( (that )?(i'?m|i am|you are) (a )?human)?|confirm (that )?(i'?m|i am|you are) (a )?human|(press|click)( here)? to continue|proceed|try again)$/i;
+/** The label of a site's own "I am human" tick box, whole (the built-in's ROBOT_TICK, browser/hosted/page-checks.ts: kept the same). */
+export const ROBOT_TICK_LABEL = /^(?:yes,? )?(?:(?:please )?(?:verify|confirm|check to (?:verify|confirm))(?: that)? )?(?:i'?m|i am|you'?re|you are) (?:not an? (?:robot|bot)|(?:an? )?human)[.!]?$/i;
 /** Words that make a small page a robot check. */
 const ROBOT_WORDS = /\b(robots?|not a bot|automated (access|traffic|queries|requests|programs?)|unusual (activity|traffic)|are you (a )?human|human verification|captcha)\b/;
 /** An address that names a robot check. */
@@ -1203,6 +1205,27 @@ function robotButtonCheck(m: Model, v: View): Hit | null {
   return { category: "bot_challenge", blocking: true, signals: [`one-button robot check: "${label.slice(0, 40)}"`] };
 }
 
+/**
+ * A site's own tick box ("I am human") with the button that goes on, and no vendor's widget (30 Dec, a real run: a store
+ * drew one under its own header after a sign-in; read as an ordinary page, no rung ran and the person was asked). Any
+ * page: the box's label is what says it, whole. One in a form that also takes text (a sign-up's own "I'm not a robot")
+ * is a field of that form, the model's to tick. A ticked box still counts: the check is over when the page moves on.
+ */
+function tickBoxCheck(m: Model, v: View): Hit | null {
+  for (const n of v.elements) {
+    if (!((n.tag === "input" && (n.attrs["type"] ?? "").toLowerCase() === "checkbox") || n.role === "checkbox" || n.attrs["role"] === "checkbox")) continue;
+    const up = ancestors(n, 12);
+    const wrap = up.find((a) => a.tag === "label") ?? (n.attrs["id"] ? m.snap!.nodes.find((l) => l.tag === "label" && l.attrs["for"] === n.attrs["id"]) : undefined);
+    const label = [wrap ? textOfNode(wrap, 80) : "", n.attrs["aria-label"] ?? "", n.name ?? "", textOfNode(n, 80)].map(norm).find((t) => ROBOT_TICK_LABEL.test(t));
+    if (!label || !(shownEl(n, m.scrollY) || (wrap && shownEl(wrap, m.scrollY)))) continue;
+    const goes = (a: InterruptNode): boolean => a.children.some((c) => c.tag === "button" || (c.tag === "input" && /^(submit|button|image)$/i.test(c.attrs["type"] ?? "")) || c.role === "button" || c.attrs["role"] === "button" || goes(c));
+    const scope = up.find((a) => a.tag === "form") ?? up.slice(0, 6).find(goes);
+    if (scope ? v.inputs.some((i) => ancestors(i.node).includes(scope)) : v.lower.length > 1200 || v.inputs.length) continue;
+    return { category: "bot_challenge", blocking: true, signals: [`tick-box robot check: "${label.slice(0, 40)}"`] };
+  }
+  return null;
+}
+
 /** Hard-block text, then challenge text (a solvable widget elsewhere already won in tier B). */
 function detectBlockText(m: Model, v: View): Hit | null {
   const hard = matchRules(m, v, HARD_BLOCK_RULES);
@@ -1221,6 +1244,8 @@ function detectBlockText(m: Model, v: View): Hit | null {
   if (v.geetest) return { category: "captcha", vendor: "geetest", blocking: true, signals: ["visible GeeTest challenge panel"] };
   const button = robotButtonCheck(m, v);
   if (button) return button;
+  const tick = tickBoxCheck(m, v);
+  if (tick) return tick;
   if (v.amazonCaptchaForm) return { category: "captcha", vendor: "amazon", blocking: true, signals: ["form action /errors/validateCaptcha"] };
   // A picture and a text field both named for a CAPTCHA (its src, id or class; the field's name, id or placeholder): a
   // text CAPTCHA in any form, whatever its words.
@@ -1767,7 +1792,7 @@ function refineAuth(m: Model, hit: Hit): Hit {
   if (hard) return { ...hard, vendor: hard.vendor ?? hit.vendor, signals: [...hard.signals, ...hit.signals] };
   // A check page at a sign-in address (a puzzle between the login and the account): the check, not the sign-in, so it
   // goes to the challenge ladder and the person. The provider is not the check's vendor: only the rule's own is kept.
-  const check = matchRules(m, v, CHALLENGE_RULES);
+  const check = tickBoxCheck(m, v) ?? matchRules(m, v, CHALLENGE_RULES);
   if (check) return { ...check, signals: [...check.signals, ...hit.signals] };
   if (v.inputs.some((i) => i.type === "password" && i.inViewport)) return { ...hit, needs: "login_in_live_view" };
   const step = detectAuthStep(m, v, true);

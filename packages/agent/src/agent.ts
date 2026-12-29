@@ -6425,6 +6425,8 @@ export class Agent {
           // A CAPTCHA or bot check goes to the person in the live view, whatever kind the model chose
           // (a text or code box gives them nothing to do with it).
           if (input["kind"] === "check" || CHECK_QUESTION.test(String(input["question"]))) {
+            const mine = await this.simpleCheckFirst();
+            if (mine) return mine;
             try {
               return await this.askLogin(String(input["question"]), "check");
             } finally {
@@ -9410,6 +9412,28 @@ export class Agent {
   }
 
   /**
+   * A check the model raises that the classifier does not know: nothing automatic runs on it, so the model takes a simple
+   * one (a box to tick, a button to press) itself first, once a site; asked again, the person gets it. Only where checks
+   * are worked on at all (the host's built-in rung), never on a never-automate site. Null: on to the ladder and the person.
+   */
+  private async simpleCheckFirst(): Promise<ToolOutcome | null> {
+    const host = safeHost(this.page.url);
+    const site = siteOf(host);
+    if (!this.opts.builtinChallenge || !this.enabled.has("click") || !site || this.excludedHost(host) || this.flows.wasAnswered(site, "simple_check")) return null;
+    const read = await readPage(this.page, await captureSnapshot(this.page, { viewportBand: 1 }));
+    if (read.state !== "known" || isChallenge(read.result.category) || read.result.category === "hard_block") return null;
+    this.flows.answered(site, "simple_check");
+    return await this.withEvidence(
+      async () => undefined,
+      "ask_user: check (a simple one is yours)",
+      () =>
+        `Not asked yet: the system knows no check on this page. If it is one simple control (a box to tick, a button to press), do it yourself: click it, then the page's continue button if it has one, and go on with the task. ` +
+        `If it is a puzzle (pictures to choose, characters to read, a piece to move) or it comes back after that, call ask_user with kind "check" again and the person gets it.`,
+      { settle: false },
+    );
+  }
+
+  /**
    * The model decided the task needs an account ("login"), or a CAPTCHA or bot check is on screen that the
    * system did not hand over itself ("check"): the person deals with it in the live view (and may type
    * their login on pilotfish's page instead), and the run goes on once the page shows it is done.
@@ -9538,6 +9562,9 @@ export class Agent {
     // code the site refuses (3 Dec, live: "the code step is used up" over a card offering "Send code"). The card offers
     // the page's other ways, else its own sign-in buttons to pick from, and the browser.
     if (signIn && kind === "login" && this.usedUpTold.has(siteOf(host))) signIn = { ...signIn, ways: signIn.ways.filter((w) => w !== "phone_code" && w !== "email_code") };
+    // A check takes a login only where its page shows a password form too: a puzzle with nothing to type is the
+    // person's in the browser (30 Dec, a real run: "I am human" put to them as an email and password form).
+    const takesLogin = kind === "login" || nodes.some((n) => n.visible && n.tag === "input" && (n.attrs["type"] ?? "").toLowerCase() === "password");
     const out = await this.handOff(
       {
         id: `iv${++this.interventionSeq}`,
@@ -9550,9 +9577,9 @@ export class Agent {
         message:
           kind === "login"
             ? `Please sign in to ${host} in the live view; the run continues by itself once you are signed in.${askWhy ? ` ${askWhy}` : ""} ${wholeSentences(reason, 200)}`
-            : `A security check is showing on ${host}. Please complete it in the live view (and sign in there if the site asks); the run continues once it is done.${tokenNote} ${wholeSentences(reason, 200)}`,
+            : `A security check is showing on ${host}. Please complete it in the live view${takesLogin ? " (and sign in there if the site asks)" : ""}; the run continues once it is done.${tokenNote} ${wholeSentences(reason, 200)}`,
         autoResume: !!start,
-        acceptsCredentials: true,
+        ...(takesLogin ? { acceptsCredentials: true } : {}),
         ...(kind === "login" && this.opts.onSignup ? { acceptsSignup: true } : {}),
         ...(signIn ? { signIn } : {}),
         ...(kind === "login" ? (skipped ? { afterSkip: true } : { acceptsSkip: true }) : {}),
@@ -9564,7 +9591,7 @@ export class Agent {
       // A sign-in form or check already on screen: its going away is the answer. Otherwise wait to see one first.
       !!start && !isResolved(category, start.input, start.input),
       undefined,
-      { acceptCredentials: true, acceptCodeLogin: kind === "login", acceptSkip: kind === "login" && !skipped, acceptHow: !!signIn && signInUnclear(signIn) },
+      { acceptCredentials: takesLogin, acceptCodeLogin: kind === "login", acceptSkip: kind === "login" && !skipped, acceptHow: !!signIn && signInUnclear(signIn) },
     );
     if (out.kind === "how") {
       // How the person signs in, where the page showed no way pilotfish could read: the model finds it, then asks again.
