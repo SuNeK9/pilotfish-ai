@@ -52,6 +52,7 @@ interface Pending {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timer?: NodeJS.Timeout;
+  onAnswer?: NonNullable<SendOptions["onAnswer"]>;
 }
 
 export interface SendOptions {
@@ -63,6 +64,12 @@ export interface SendOptions {
    * Puppeteer cannot work without it).
    */
   allowForbiddenMethods?: boolean;
+  /**
+   * Called with the browser's answer as it is read, before the message after it: the promise settles later, once every
+   * message that came in the same chunk was handled. For who passes answers and events on and must keep their order.
+   * Not called when no answer comes (a timeout, a closed connection): the promise tells of those.
+   */
+  onAnswer?: (answer: { result: unknown } | { error: CDPError }) => void;
 }
 
 export interface ConnectionOptions {
@@ -101,6 +108,8 @@ export class CDPSession {
    * never a pointer's move or a wheel), ms epoch, 0 for none: what a page sends a moment later may be its effect.
    */
   lastInputAt = 0;
+  /** Whether this session let its target run (Runtime.runIfWaitingForDebugger): what it had to set up first is sent by then. */
+  released = false;
 
   constructor(
     public readonly connection: Connection,
@@ -126,6 +135,7 @@ export class CDPSession {
       return Promise.reject(new SessionClosedError(method, this.closedReason));
     }
     if (actsOnPage(method, params)) this.lastInputAt = Date.now();
+    if (method === "Runtime.runIfWaitingForDebugger") this.released = true;
     return this.connection.rawSend(method, params, this.sessionId, options) as Promise<CommandResult<C>>;
   }
 
@@ -198,6 +208,12 @@ export class Connection {
   private readonly pending = new Map<number, Pending>();
   private readonly sessions = new Map<string, CDPSession>();
   readonly rootSession: CDPSession;
+  /**
+   * Put after the name of every isolated world of ours in this browser. Set (to random letters, before the first page
+   * attaches) where someone else drives the browser too: a world is found again by its name, so one they could guess
+   * would be ours to share with them.
+   */
+  worldTag = "";
   private closedReason: string | null = null;
   private readonly closeListeners = new Set<(reason: string) => void>();
   private readonly sessionListeners = new Set<(session: CDPSession, kind: "attached" | "detached") => void>();
@@ -254,7 +270,7 @@ export class Connection {
     const message = JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params });
     const timeoutMs = options?.timeoutMs ?? this.options.defaultTimeoutMs ?? 30_000;
     return new Promise((resolve, reject) => {
-      const entry: Pending = { method, sessionId, resolve, reject };
+      const entry: Pending = { method, sessionId, resolve, reject, ...(options?.onAnswer ? { onAnswer: options.onAnswer } : {}) };
       if (timeoutMs > 0) {
         entry.timer = setTimeout(() => {
           this.pending.delete(id);
@@ -302,8 +318,11 @@ export class Connection {
       this.pending.delete(msg.id);
       if (entry.timer) clearTimeout(entry.timer);
       if (msg.error) {
-        entry.reject(new CDPError(entry.method, msg.error.code, msg.error.message, msg.error.data, entry.sessionId));
+        const error = new CDPError(entry.method, msg.error.code, msg.error.message, msg.error.data, entry.sessionId);
+        entry.onAnswer?.({ error });
+        entry.reject(error);
       } else {
+        entry.onAnswer?.({ result: msg.result });
         entry.resolve(msg.result);
       }
       return;

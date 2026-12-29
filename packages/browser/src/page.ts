@@ -372,7 +372,7 @@ export class FrameSession {
     if (this.isolatedWorldId !== null) return this.isolatedWorldId;
     const { executionContextId } = await this.session.send("Page.createIsolatedWorld", {
       frameId: this.frameId,
-      worldName: "", // unnamed: avoids a framework-identifying utility-world name
+      worldName: this.session.connection?.worldTag ?? "", // unnamed: avoids a framework-identifying utility-world name
       grantUniveralAccess: false,
     });
     this.isolatedWorldId = executionContextId;
@@ -386,7 +386,7 @@ export class FrameSession {
    */
   async readOnlyWorld(): Promise<number> {
     if (this.readOnlyWorldId !== null) return this.readOnlyWorldId;
-    const { executionContextId } = await this.session.send("Page.createIsolatedWorld", { frameId: this.frameId, worldName: READ_ONLY_WORLD, grantUniveralAccess: false });
+    const { executionContextId } = await this.session.send("Page.createIsolatedWorld", { frameId: this.frameId, worldName: READ_ONLY_WORLD + (this.session.connection?.worldTag ?? ""), grantUniveralAccess: false });
     const res = await this.session.send("Runtime.evaluate", { expression: READ_ONLY_GUARD, contextId: executionContextId, returnByValue: true });
     if (res.exceptionDetails || res.result.value !== true) throw new Error("The read-only world could not be set up");
     this.readOnlyWorldId = executionContextId;

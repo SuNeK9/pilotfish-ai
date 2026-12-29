@@ -9,6 +9,8 @@ import type { LaunchOptions } from "./launcher.js";
 export interface PreparedLaunch {
   /** The options to launch with (an extension may set the clock, the locale and the proxy Chrome is given). */
   opts: LaunchOptions;
+  /** Where the browser's own profile directory and virtual display's files are made. Default: the system's temp directory. */
+  tempDir?: string;
   /** Right after the Browser is made, before its first page attaches. */
   attach?(browser: Browser): void;
   /** Once the browser is up, before launch() returns it. May close it and throw. */
@@ -33,6 +35,10 @@ export interface LaunchSpawn {
   languages?: string;
   /** More environment for the Chrome process. */
   env?: Record<string, string>;
+  /** The environment Chrome starts from, before `env` and the launch's own. Default: this process's. */
+  baseEnv?: NodeJS.ProcessEnv;
+  /** Start Chrome through this program: its path and arguments, Chrome's own after them. It must become Chrome (exec), so its process is Chrome's. */
+  through?: string[];
   /** More profile preferences, written with the launch's own before Chrome starts (profile-prefs.ts). */
   prefs?: Record<string, unknown>;
   /** false: no --enable-features=WebMCP for this launch, whatever LaunchOptions.webmcp says (Chrome's own default). */
@@ -59,7 +65,7 @@ export interface LaunchExtension {
   /** Flags, environment and preferences for the Chrome process. */
   spawn?(opts: LaunchOptions, userDataDir: string): LaunchSpawn;
   /** A display for a headed browser on Linux when there is none (no DISPLAY). Default: none, and the launch fails. */
-  startDisplay?(size: { width: number; height: number }, screen?: { width: number; height: number }): Promise<LaunchDisplay>;
+  startDisplay?(size: { width: number; height: number }, screen?: { width: number; height: number }, tempDir?: string): Promise<LaunchDisplay>;
 }
 
 // Kept on globalThis: a process may load this module twice (a package's source and its build output, in tests), and

@@ -393,14 +393,14 @@ export class AdBlockEngine {
     const inject = async (frameId: string, css: string): Promise<void> => {
       const fresh = newRules(css, seen.get(frameId) ?? seen.set(frameId, new Set()).get(frameId)!);
       if (!fresh.css) return;
-      const { executionContextId } = await s.send("Page.createIsolatedWorld", { frameId, worldName: WORLD, grantUniveralAccess: false });
+      const { executionContextId } = await s.send("Page.createIsolatedWorld", { frameId, worldName: WORLD + (s.connection?.worldTag ?? ""), grantUniveralAccess: false });
       await s.send("Runtime.evaluate", { contextId: executionContextId, expression: `${CSS_HELPER}; __pfAbCss(${JSON.stringify(fresh.css)})`, returnByValue: true });
       this.pageStats(frame.page).hiddenSelectors += fresh.count;
     };
     const refine = async (frameId: string): Promise<void> => {
       const url = urls.get(frameId);
       if (!url) return;
-      const { executionContextId } = await s.send("Page.createIsolatedWorld", { frameId, worldName: WORLD, grantUniveralAccess: false });
+      const { executionContextId } = await s.send("Page.createIsolatedWorld", { frameId, worldName: WORLD + (s.connection?.worldTag ?? ""), grantUniveralAccess: false });
       const res = await s.send("Runtime.evaluate", { contextId: executionContextId, expression: `(${extractFeaturesFromDOM.toString()})()`, returnByValue: true });
       const features = res.result.value as { classes: string[]; ids: string[]; hrefs: string[] } | undefined;
       if (features && urls.get(frameId) === url) await inject(frameId, this.cosmeticCss(url, features));

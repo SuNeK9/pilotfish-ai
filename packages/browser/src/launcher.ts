@@ -498,7 +498,7 @@ export async function launch(launchOpts: LaunchOptions = {}): Promise<Browser> {
     else warnUnreadVersion(executablePath);
   }
   const ownsUserDataDir = !opts.userDataDir;
-  const userDataDir = opts.userDataDir ?? mkdtempSync(join(tmpdir(), "pilotfish-profile-"));
+  const userDataDir = opts.userDataDir ?? mkdtempSync(join(prepared.tempDir ?? tmpdir(), "pilotfish-profile-"));
   const spawned = ext?.spawn?.(opts, userDataDir) ?? {};
   const args = defaultArgs(opts, userDataDir, spawned);
   // "Preload pages" off and no model manifest, before Chrome reads the profile (see profile-prefs.ts), with an
@@ -515,7 +515,7 @@ export async function launch(launchOpts: LaunchOptions = {}): Promise<Browser> {
   if (opts.headless === false && process.platform === "linux" && !process.env["DISPLAY"]) {
     const { width, height } = opts.viewport ?? { width: 1280, height: 800 };
     try {
-      display = await (ext?.startDisplay ?? noDisplay)({ width, height }, opts.screen);
+      display = await (ext?.startDisplay ?? noDisplay)({ width, height }, opts.screen, prepared.tempDir);
     } catch (e) {
       await prepared.abort?.();
       if (ownsUserDataDir) await removeProfile(userDataDir);
@@ -525,10 +525,11 @@ export async function launch(launchOpts: LaunchOptions = {}): Promise<Browser> {
 
   let child: ChildProcess;
   try {
-    child = spawn(executablePath, args, {
+    const command = [...(spawned.through ?? []), executablePath, ...args];
+    child = spawn(command[0]!, command.slice(1), {
       // fd 3 is Chrome's CDP input, fd 4 its CDP output.
       stdio: ["ignore", opts.dumpio ? "inherit" : "ignore", opts.dumpio ? "inherit" : "pipe", "pipe", "pipe"],
-      env: { ...process.env, ...(opts.timezoneId ? { TZ: opts.timezoneId } : {}), ...(display?.env ?? {}), ...(spawned.env ?? {}) },
+      env: { ...(spawned.baseEnv ?? process.env), ...(opts.timezoneId ? { TZ: opts.timezoneId } : {}), ...(display?.env ?? {}), ...(spawned.env ?? {}) },
       detached: process.platform !== "win32",
     });
   } catch (e) {
