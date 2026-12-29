@@ -110,8 +110,11 @@ const SENDS_CODE = /\b(we['’]ll|we will|we) (e-?mail|text|sms|send)( you)?\b[^
 const RECOVERY = /\b(forgot|forgotten|reset|recover|trouble)\b/i;
 /** A control that names a way into an account ("Sign in with SSO", "Member login", "Use a security key"). */
 const CHOICE_WORDS = /\b(sign ?in|log ?in|login|sso|single sign[- ]on|saml|workspace|account|member|otp|one[- ]time|code|password|pass ?key|security key|badge|employee|staff|partner|portal)\b/i;
-/** A bare sign-in button that names no way ("Sign in", "Log in now"), or one about signing up or a forgotten password. */
-const NOT_A_CHOICE = /^(sign ?in|log ?in|login|continue|next|submit|go|ok)( now| here| to continue)?[.!…]*$|\b(sign ?up|register|create (an |a |your )?(new )?account|forgot|forgotten|reset|recover|trouble|privacy|terms|cookie|help)\b/i;
+/**
+ * A bare sign-in button that names no way ("Sign in", "Log in now", "Hello, sign in"), or one about signing up, a
+ * forgotten password or an account one already has ("Close your account", "Login & security"), which are no ways in.
+ */
+const NOT_A_CHOICE = /^(sign ?in|log ?in|login|continue|next|submit|go|ok)( now| here| to continue)?[.!…]*$|\b(sign ?up|register|create (an |a |your )?(new )?account|forgot|forgotten|reset|recover|trouble|privacy|terms|cookie|help|close|delete|edit|manage|expand|link(?:ing|ed)|unlink|security(?! key)|settings|orders?|lists?|(?:my|your)(?: \w+)? account)\b|^(?:hello|hi|hey|welcome)\b/i;
 const MAX_CHOICES = 6;
 /** At most this many saved provider accounts on a sign-in question. */
 const MAX_ACCOUNTS = 4;

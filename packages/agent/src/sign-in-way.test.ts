@@ -140,6 +140,8 @@ describe("what a sign-in page offers (readSignIn)", () => {
     ]);
     expect([r.ways, r.providers]).toEqual([[], []]);
     expect(r.choices).toEqual(["Partner login", "Employee login"]);
+    // 30 Dec, a real run: an account page's own links are no ways to sign in.
+    expect(readSignIn(["Hello, sign in Account & Lists", "Expand Account and Lists", "Login & security Edit login, name, and mobile number", "Account Linking", "Your seller account", "Close Your Account"].map((n) => button(n, "link"))).choices).toBeUndefined();
     // At most six.
     expect(readSignIn(Array.from({ length: 9 }, (_, i) => button(`Region ${i + 1} login`))).choices).toHaveLength(6);
   });

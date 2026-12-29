@@ -11,6 +11,7 @@ import {
   OTHER_WAYS,
   sendsCode,
   signInFirstAsked,
+  signInOpener,
   SignInFlows,
   unresolvedPlaceholders,
   wayControl,
@@ -20,6 +21,19 @@ import {
 } from "./sign-in-flow.js";
 
 const input = (attrs: Record<string, string>, name = "") => ({ tag: "input", attrs, name });
+
+describe("the control that opens a site's sign-in", () => {
+  const pick = (...names: string[]) => names[signInOpener(names)] ?? null;
+  it("is its own Sign in button, whatever else names an account", () => {
+    expect(pick("Hello, sign in Account & Lists", "Expand Account and Lists", "Login & security Edit login, name, and mobile number", "Your seller account", "Close your account")).toBe("Hello, sign in Account & Lists");
+    expect(pick("Shop", "Partner login", "Login / Sign Up")).toBe("Login / Sign Up");
+    expect(pick("Sign in for sellers", "Sign in")).toBe("Sign in");
+    expect(pick("Account Login", "Cart")).toBe("Account Login");
+  });
+  it("is none where the page has none, or only other people's, or several to choose from", () => {
+    for (const names of [["Partner login", "Employee login"], ["Login & security", "Sign out"], ["Region 1 login", "Region 2 login"], ["Why sign in?", "Forgot login?"], ["Shop", "Cart"], []]) expect(pick(...names), names.join()).toBeNull();
+  });
+});
 
 describe("a site's words that it did not take the number, email or username", () => {
   it("reads the line that is new after it was sent, whatever the kind", () => {

@@ -81,7 +81,7 @@ import {
   type SolveChallenge,
 } from "./interventions.js";
 import { asksForCode, asksSignInDetails, signInFields, callingCode, dialCodeIn, fitPhone, phoneCodeClash, isAuthPath, looksLikePhone, providerSite, readSignIn, SIGN_IN_WAY_USED_UP, signInHasForm, signInHowWords, signInPreference, signInUnclear, signsInThemselves, namesProvider, type SignInSeen, type SignInWay } from "./sign-in.js";
-import { asksAccountIdentifier, chooseSignInMethod, CODE_EXPIRED, codeInsteadControl, idRefusal, fieldTakes, IDENTIFIER_PLACEHOLDER, identifierFits, identifierMismatch, NEXT_CONTROL, NOT_NEXT, greetsSomeone, onePageOfEachKind, OTHER_WAYS, SECRET_NAME, sendsCode, SignInFlows, takesWords, unresolvedPlaceholders, wayControl, wordsIdentifier, type FieldTakes, type IdentifierKind } from "./sign-in-flow.js";
+import { asksAccountIdentifier, chooseSignInMethod, CODE_EXPIRED, codeInsteadControl, idRefusal, signInOpener, fieldTakes, IDENTIFIER_PLACEHOLDER, identifierFits, identifierMismatch, NEXT_CONTROL, NOT_NEXT, greetsSomeone, onePageOfEachKind, OTHER_WAYS, SECRET_NAME, sendsCode, SignInFlows, takesWords, unresolvedPlaceholders, wayControl, wordsIdentifier, type FieldTakes, type IdentifierKind } from "./sign-in-flow.js";
 import { failureLines, isRetryLabel, RepeatFailures, repeatFailureNudge } from "./repeat-failure.js";
 import type { ElementHandle, InterruptInput, Interruption } from "@pilotfish/perception";
 
@@ -5416,6 +5416,36 @@ export class Agent {
   }
 
   /**
+   * The control on this page that opens the site's sign-in, when the page has none to answer itself: no form, way,
+   * provider or code step read, no login given and no code on its way. Never a form's own button, nor a link to this page.
+   */
+  private signInOpenerOn(read: PageRead): { ref: string; name: string } | null {
+    if (read.state !== "known" || !this.enabled.has("click") || !this.opts.interruptions) return null;
+    const site = siteOf(safeHost(read.input.url || read.snap.url));
+    const seen = readSignIn(read.snap.nodes);
+    if (!site || !signInUnclear(seen) || seen.codeStep || isChallenge(read.result.category) || this.flows.pending(site) || this.givenSignIn.has(site)) return null;
+    const here = safePath(read.snap.url).replace(/\/$/, "");
+    // Pressed once from a page: still without a form after that, the person is asked how.
+    if (this.flows.wasAnswered(site, `opened_sign_in ${here}`)) return null;
+    const under = (x: SnapNode, a: SnapNode) => {
+      for (let p = x.parent; p; p = p.parent) if (p === a) return true;
+      return false;
+    };
+    const inForm = (n: SnapNode) => {
+      for (let a = n.parent; a; a = a.parent) if (a.tag === "form") return read.snap.nodes.some((x) => x.visible && x.tag === "input" && !/^(?:hidden|checkbox|radio|submit|button|image)$/i.test(x.attrs["type"] ?? "") && under(x, a!));
+      return false;
+    };
+    const could = read.snap.nodes.filter((n) => {
+      if (!n.ref || !n.visible || !isPressable(n) || inForm(n)) return false;
+      const href = n.attrs["href"];
+      return !(href && URL.canParse(href, read.snap.url) && new URL(href, read.snap.url).host === new URL(read.snap.url).host && new URL(href, read.snap.url).pathname.replace(/\/$/, "") === here && !/^#|^javascript:/i.test(href));
+    });
+    const names = could.map((n) => Agent.controlWords(n));
+    const i = signInOpener(names);
+    return i < 0 ? null : { ref: could[i]!.ref!, name: names[i]!.replace(/\s+/g, " ").trim() };
+  }
+
+  /**
    * Sign-in details asked for while the page shows no sign-in (a home page): sent back once a site, to open the sign-in
    * first. The question then carries what that page takes, instead of asking the person how they sign in.
    */
@@ -5425,7 +5455,8 @@ export class Agent {
     const look = await this.signInLook();
     if (look.state !== "known") return null;
     const seen = readSignIn(look.snap.nodes);
-    if (!signInUnclear(seen) || seen.codeStep || look.result.blocking) return null;
+    // The page has the site's own "Sign in": `askLogin` opens it itself.
+    if (!signInUnclear(seen) || seen.codeStep || look.result.blocking || this.signInOpenerOn(look)) return null;
     this.flows.answered(site, "open_sign_in");
     this.note("ask_user: not asked");
     return {
@@ -9436,6 +9467,17 @@ export class Agent {
     // Said beside the question: why it is asked again (the login given before does not fit this page's form).
     let askWhy = "";
     if (kind === "login") {
+      // Asked on a page that only has the site's "Sign in" button (its home, its signed-out account page): the harness
+      // opens it, so the person is asked for what the sign-in page takes. 30 Dec, a real run: asked on an account page,
+      // the card offered that page's links as ways to sign in ("Close your account").
+      const opener = this.signInOpenerOn(startRead);
+      if (opener) {
+        const site = siteOf(safeHost(startRead.snap.url));
+        this.flows.answered(site, `opened_sign_in ${safePath(startRead.snap.url).replace(/\/$/, "")}`);
+        const r = await this.harnessStep("click", { ref: opener.ref }, startRead.snap).catch(() => null);
+        if (r && !r.isError) (this.shared.signInFacts ??= []).push(`To ask for ${site}'s login, the system itself (not the executor) opened its sign-in ("${clip(opener.name, 40)}").`);
+        startRead = await this.signInLook();
+      }
       // A passkey page that offers another way: taken first, so the person gets a form to answer, not a live-view wait.
       if (startRead.state === "known") {
         const first = readSignIn(startRead.snap.nodes);

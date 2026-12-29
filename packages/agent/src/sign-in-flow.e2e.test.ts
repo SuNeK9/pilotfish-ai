@@ -169,6 +169,16 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
           return html(page("Sign in", `<h1>Sign in</h1><form method="post" action="/esend"><label for="e">Email</label><input id="e" name="email" type="email"><button>Continue</button></form>`));
         case "/shop":
           return html(page("Shop", site.signedIn ? `<h1>Welcome back, Ada</h1>` : `<h1>Today's deals</h1><p>Kettle ₹899</p><p>Lamp ₹499</p><a href="/id">Hello, sign in</a>`));
+        case "/acct":
+          // A signed-out account page: its "sign in" and links that only name an account.
+          return html(page("Your Account", `<a href="/id">Hello, sign in<br>Account &amp; Lists</a><h1>Your Account</h1><p><a href="/orders">Your Orders</a></p><p><a href="/security">Login &amp; security: edit login, name and mobile number</a></p><p><a href="/seller">Your seller account</a></p><p><a href="/close">Close your account</a></p>`));
+        case "/pop":
+          // The site's button opens its sign-in in a dialog on the same page.
+          return html(page("Shop", `<h1>Deals</h1><button type="button" onclick="document.getElementById('d').hidden=false">Login / Sign up</button><a href="/partner">Partner login</a><div id="d" role="dialog" aria-modal="true" hidden><form method="post" action="/send"><label for="m">Mobile number</label><input id="m" name="mobile" type="tel" maxlength="10"><button>Get OTP</button></form></div>`));
+        case "/chooser":
+          return html(page("Portal", `<h1>Portal</h1><a href="/id">Partner login</a><p><a href="/id">Employee login</a></p><p><a href="/close">Close your account</a></p>`));
+        case "/menu-only":
+          return html(page("Shop", site.signedIn ? `<h1>Welcome back, Ada</h1>` : `<h1>Today's deals</h1><p>Kettle ₹899</p><a href="/id">Your things</a>`));
         case "/id":
           // One box for the phone number, email or username; the next page wants a password (and, with no ?plain, offers a code).
           return html(page("Sign in", `<h1>Sign in</h1><form method="post" action="/id${url.search}"><label for="i">Enter mobile number or email</label><input id="i" name="who" type="text"><button>Continue</button></form>`));
@@ -320,6 +330,50 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
 
   // 29 Dec, a real run: the number asked as a plain question (its card titled with the call's own markup), asked again on
   // the sign-in form beside a password the page did not ask for, then the password, where the page offered a code.
+  // 30 Dec, a real run: asked on a signed-out account page, the card asked how the person signs in and offered that
+  // page's links ("Close your account"); told the way, the model asked again on the same page.
+  for (const c of [
+    { name: "a signed-out account page", at: "/acct", ways: ["identifier_first"], sent: "/id" },
+    { name: "a button that opens a dialog", at: "/pop", ways: ["phone_code"], sent: "/send" },
+  ])
+    it(`the login asked before the sign-in is open: the harness opens it and the person is asked once, for what it takes (${c.name})`, async () => {
+      reset();
+      const p = await browser.newPage();
+      await p.navigate(`${origin}${c.at}`);
+      const asked: InterventionRequest[] = [];
+      const { client } = scripted((_s, turn, all) => (/Welcome back, Ada/.test(all) ? done("signed in") : turn < 2 ? [{ name: "ask_user", input: { kind: "login", question: "I need your account to read the name on it." } }] : done("not signed in", false)));
+      const r = await agentFor(p, client, person(asked)).run("tell me the name on my account");
+      expect(asked[0]!.signIn?.ways).toEqual(c.ways);
+      expect(asked.map((a) => a.category === "login")).toEqual([true, false]);
+      expect(posts.filter((x) => x.path === c.sent).length).toBe(1);
+      expect(r.success).toBe(true);
+      await p.close();
+    }, 120_000);
+
+  it("a page with only other people's sign-ins: none is pressed, and only those are offered", async () => {
+    reset();
+    const p = await browser.newPage();
+    await p.navigate(`${origin}/chooser`);
+    const asked: InterventionRequest[] = [];
+    const { client } = scripted((_s, turn) => (turn === 0 ? [{ name: "ask_user", input: { kind: "login", question: "The portal needs you signed in." } }] : done("asked", false)));
+    await agentFor(p, client, { onIntervention: async (req: InterventionRequest) => (asked.push(req), { status: "how" as const, text: "Partner login" }) }).run("open the portal");
+    expect(asked[0]!.signIn).toMatchObject({ ways: [], choices: ["Partner login", "Employee login"] });
+    expect(log.filter((l) => l !== "GET /favicon.ico")).toEqual(["GET /chooser"]);
+    await p.close();
+  }, 60_000);
+
+  it("the number asked where the page shows no way to sign in: the model is sent to open it first", async () => {
+    reset();
+    const p = await browser.newPage();
+    await p.navigate(`${origin}/menu-only`);
+    const { client, seen } = scripted((_s, turn) => (turn === 0 ? [{ name: "ask_user", input: { question: "Which mobile number should I use to sign in?" } }] : done("not signed in", false)));
+    const plain: string[] = [];
+    await agentFor(p, client, { ...person([]), askUser: async (q: string) => (plain.push(q), "9876543210") }).run("show my past orders");
+    expect(seen[1]).toMatch(/Not asked yet: this page shows no sign-in form/);
+    expect(plain).toEqual([]);
+    await p.close();
+  }, 60_000);
+
   it("the number asked before any sign-in page: the page is opened first, its one box is asked once, and the page's code is taken over its password", async () => {
     reset();
     const p = await browser.newPage();
@@ -327,14 +381,8 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
     const asked: InterventionRequest[] = [];
     const plain: string[] = [];
     const ask: Turn = [{ name: "ask_user", input: { question: '<parameter name="questions">[{"question":"Which mobile number should I use to sign in? The site will text a code to it, and you will need to give me that code next."}]' } }];
-    const { client, seen } = scripted((s, turn, all) => {
-      if (/Welcome back, Ada/.test(all)) return done("signed in");
-      if (turn === 0) return ask;
-      if (turn === 1) return [{ name: "click", input: { ref: lastRef(all, /Hello, sign in/) } }];
-      return turn === 2 ? [{ name: "ask_user", input: { kind: "login", question: "Sign in to see the orders." } }] : done("not signed in", false);
-    });
+    const { client, seen } = scripted((_s, turn, all) => (/Welcome back, Ada/.test(all) ? done("signed in") : turn === 0 ? ask : done("not signed in", false)));
     const r = await agentFor(p, client, { ...person(asked), askUser: async (q: string) => (plain.push(q), "9876543210") }).run("show my past orders");
-    expect(seen[1]).toMatch(/Not asked yet: this page shows no sign-in form/);
     expect(plain).toEqual([]);
     expect(asked.map((a) => a.category === "login")).toEqual([true, false]);
     expect(asked[0]!.signIn).toMatchObject({ ways: ["identifier_first"], takes: "email_or_phone" });

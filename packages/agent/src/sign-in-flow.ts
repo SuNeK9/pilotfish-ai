@@ -162,6 +162,21 @@ export const SEND_CODE_CONTROL =
 /** Whether a control's name says it sends or resends a sign-in code. */
 export const sendsCode = (name: string): boolean => SEND_CODE_CONTROL.test(name);
 
+/** A control about something else than opening the site's own sign-in: another audience's, an account's settings, a way out. */
+const NOT_THE_OPENER =
+  /\b(?:partners?|sellers?|vendors?|merchants?|employees?|staff|admin|business|agents?|affiliates?|developers?|security|settings|details|history|activity|alerts|help|trouble|forgot\w*|why|how|without|out|sso)\b/i;
+/**
+ * The control that opens a site's sign-in from a page with no sign-in form ("Sign in", "Login / Sign up", "Hello, sign
+ * in"), of the names given: one that begins with it, then a greeting that asks for it, then the only one that names it at
+ * all; its index, or -1.
+ */
+export function signInOpener(names: readonly string[]): number {
+  const all = names.map((n, i) => ({ n: n.replace(/\s+/g, " ").trim(), i })).filter(({ n }) => n.length <= 60 && /\b(?:sign|log)[ -]?in\b/i.test(n) && !NOT_THE_OPENER.test(n));
+  const first = all.find(({ n }) => /^(?:sign|log)[ -]?in\b/i.test(n)) ?? all.find(({ n }) => /^(?:hello|hi|hey|welcome)\b[,.! ]*(?:please )?(?:sign|log)[ -]?in\b/i.test(n));
+  if (first) return first.i;
+  return new Set(all.map(({ n }) => n.toLowerCase())).size === 1 ? all[0]!.i : -1;
+}
+
 /** A site's words that it does not take the phone number, email or username it was given. */
 const ID_REFUSED =
   /\b(?:invalid|incorrect|wrong|unrecogni[sz]ed|unregistered)\b|\b(?:is|are|was|were|does|do|did|could|can)(?:n['’]?t| not) (?:a )?(?:valid|correct|right|registered|recogni[sz]ed?|found|exist|match|look (?:right|valid)|seem)\b|\bnot (?:a )?(?:valid|correct|registered|recogni[sz]ed|found|associated|linked)\b|\b(?:enter|provide|use) (?:a|an|your) (?:valid|correct)\b|\b(?:can['’]?t|cannot|can not|couldn['’]?t|could not|unable to) (?:find|locate|recogni[sz]e)\b|\bno (?:[\w-]+ )?(?:account|user) (?:found|exists?|with|for|matches)\b/i;
