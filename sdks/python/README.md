@@ -250,13 +250,13 @@ skills the Builder works by, with the lessons they have learned). A `tool` messa
 `ms`. A repair or a new tool on pilotfish's own connectors is for super admins; on your project's, for whoever can
 edit it.
 
-## Managed browsers
+## Cloud browser sessions
 
 A cloud browser your own code drives. `create` answers with a `connectUrl` that Playwright or any CDP client connects
 to. No agent and no model runs: you pay for the browser's time and what it uses.
 We turn them on for each organization when you ask: [Get access](https://pilotfish.gai.ventures/docs/browsers#get-access).
 Until then every call raises `PermissionDeniedError` with code `browsers_not_enabled`.
-Limits, prices and every end reason: [Managed browsers](https://pilotfish.gai.ventures/docs/browsers).
+Limits, prices and every end reason: [Cloud browser sessions](https://pilotfish.gai.ventures/docs/browsers).
 
 ```python
 from playwright.sync_api import sync_playwright
@@ -411,7 +411,7 @@ b = LocalBrowser.start(on_question=on_question)
 
 - SDK documentation: <https://pilotfish.gai.ventures/docs/sdk>
 - REST API reference: <https://pilotfish.gai.ventures/docs/api>
-- Managed browsers, for a browser agent of your own: <https://pilotfish.gai.ventures/docs/browsers>
+- Cloud browser sessions, for a browser agent of your own: <https://pilotfish.gai.ventures/docs/browsers>
 - Source: <https://github.com/gAI-ventures/pilotfish-ai/tree/main/sdks/python>
 
 MIT licensed.

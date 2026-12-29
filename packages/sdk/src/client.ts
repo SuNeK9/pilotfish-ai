@@ -635,7 +635,7 @@ export interface BrowserFilter {
 }
 
 /**
- * Managed browsers: a cloud browser your own code drives. `create` answers with a `connectUrl` that Playwright,
+ * Cloud browser sessions: a cloud browser your own code drives. `create` answers with a `connectUrl` that Playwright,
  * Puppeteer or any CDP client connects to; no agent and no model runs. Closing your client only disconnects it: `end`
  * ends the browser.
  */

@@ -287,7 +287,7 @@ describe("webhooks", () => {
   });
 });
 
-describe("managed browsers", () => {
+describe("cloud browser sessions", () => {
   const usage = { minutes: 2, proxyBytes: 0, browserUsd: 0.001667, proxyUsd: 0, captchaUsd: 0, totalUsd: 0.001667 };
   const brw = (o: Record<string, unknown> = {}) => ({ id: "brw_1", status: "starting", endReason: null, endMessage: null, createdAt: 1, clients: 0, ip: { kind: "default" }, metadata: {}, usage, ...o });
 

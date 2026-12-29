@@ -370,7 +370,7 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
-// ------------------------------------------------------------------------------------------------- managed browsers
+// ------------------------------------------------------------------------------------------------- cloud browser sessions
 
 /** A browser is billed only while `running`. `failed`: it never opened, and nothing was charged. */
 export type BrowserStatus = "starting" | "running" | "ended" | "failed";
@@ -446,7 +446,7 @@ export interface BrowserEvent {
   [key: string]: unknown;
 }
 
-/** A managed browser. Times are epoch ms. */
+/** A cloud browser session. Times are epoch ms. */
 export interface ManagedBrowser {
   id: string;
   status: BrowserStatus;

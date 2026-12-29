@@ -28,7 +28,7 @@ Want a browser on your own computer for free, driven by your agent's own model, 
 [`@gaiventures/pilotfish-mcp`](https://www.npmjs.com/package/@gaiventures/pilotfish-mcp) instead.
 
 Have a browser agent of your own, and only need the browser? See
-[managed browsers](https://pilotfish.gai.ventures/docs/browsers), turned on for your organization when you ask.
+[cloud browser sessions](https://pilotfish.gai.ventures/docs/browsers), turned on for your organization when you ask.
 
 [![pilotfish (managed) MCP server](https://mcprush.com/badge/pilotfish-managed-mcp/card.svg)](https://mcprush.com/to/pilotfish-managed-mcp?ref=badge)
 
@@ -417,7 +417,8 @@ the monthly limit and spending by category and by model.
 | `projects` `{action, id?, name?, days?}` | Admins: your organization's shared projects. `list` (each with its API keys, identities and this month's spend), `create`, `rename`, `delete` (wipes its identities, revokes its keys; its tasks' cost stays), `usage` (one project's spend by kind and per key over `days`), `keys` (its keys and what each spent). New API keys are made in the app (Org settings → API keys): a key's value never passes through a chat. |
 | `switch_project` `{project?}` | Which project your tasks run in: `personal`, `default` or a project's id or name. No argument lists them. Signed in (OAuth), remembered for your next connections; with a personal API key, for that connection only. An organization API key stays in its own. |
 | `identities` `{action, id?, external_user_id?, label?, query?, country?, device_os?, email?, save_logins?, sites?, account?, credential?, webhook_url?}` | Your end users in a shared project. `list` (by `external_user_id` or `query`), `create`, `get` (logins by credential id, masked; signed-in sites; cost so far), `update`, `delete` (wipes logins, sessions and device; costs stay), `login_link` (`sites`: a one-time page for the user to type their own login; `webhook_url` to be told when it is saved), `set_default` and `delete_login` (by `credential`). |
-| `get_settings` / `update_site_settings` `{site, residential?, stealth?, solve?}` | Your sites and their settings, and change one site's: residential IP (`auto`, `always` or `never`), stealth browsing, CAPTCHA solving. A change applies to every later task on that site. |
+| `get_settings` / `update_site_settings` `{site, residential?, stealth?, solve?}` | Your sites and their settings, your organization's custom IPs with their ids, and change one site's: residential IP (`auto`, `always` or `never`), stealth browsing, CAPTCHA solving. A change applies to every later task on that site. |
+| `cloud_browsers` `{action, id?, name?, start_url?, ip?, country?, max_minutes?, keep_alive?}` | A cloud browser for your own Playwright or Puppeteer code, not for a web task. `start` opens one and gives its connect URL and live view, `list` and `get` say how it stands and what it cost, `new_url` replaces the connect URL, `end` closes it and its billing. It is signed in to nothing. Listed only once [cloud browser sessions](https://pilotfish.gai.ventures/docs/browsers#get-access) are on for your organization. |
 | `get_usage` `{days?}` | Your organization's credits as your role sees them (an admin: its balance and auto reload; a member: whether it is fine, low, out or at its limit), what is left of your allowance (or the key's), this month's spending against the organization's monthly limit, and the last `days` (default 30) of spending by category (model, residential IP, browser, CAPTCHA) and by model. |
 
 ## What a job returns

@@ -338,7 +338,7 @@ class BrowserUsage(TypedDict, total=False):
 
 
 class ManagedBrowser(TypedDict, total=False):
-    """A managed browser. Times are epoch ms. ``endReason``: "released", "disconnected", "idle", "timeout",
+    """A cloud browser session. Times are epoch ms. ``endReason``: "released", "disconnected", "idle", "timeout",
     "out_of_credits", "machine_lost", "custom_ip_down", "traffic_limit", "memory_limit", "failed_to_start" or "blocked";
     ``endMessage`` says it in a sentence."""
 
