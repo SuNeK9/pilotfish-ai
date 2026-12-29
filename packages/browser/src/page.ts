@@ -568,6 +568,13 @@ export class Page {
   private _readyResolve!: () => void;
   /** Resolves when the page has finished initializing (domains enabled, timezone/locale overrides on), or closed/crashed. */
   readonly whenReady: Promise<void> = new Promise<void>((r) => (this._readyResolve = r));
+  private _setUpResolve!: () => void;
+  /**
+   * Resolves when all its first document needs of us has been sent and our hold on it let go: whenReady, but for a tab
+   * whose opener Chrome cut off (openerCutOff). That one answers nothing until every client has let go of it, so another
+   * client whose release waited for whenReady would hold it, and us, for good.
+   */
+  readonly whenSetUp: Promise<void> = new Promise<void>((r) => (this._setUpResolve = r));
   private _url: string;
   /** Last main-frame navigation (document or same-document), ms epoch. */
   lastNavigationAt = 0;
@@ -748,9 +755,16 @@ export class Page {
     // navigation ("opened a new tab t2 ()"). The main frame's id is the target's until
     // the tree says otherwise.
     let navigated = false;
+    let unseenFailure = "";
+    // A tab made on an address (Target.createTarget with a url) starts loading before its network events are on: of a
+    // load that failed only the error page is told, and sometimes the failure's text.
+    const failedUnseen = ({ loaderId, unreachableUrl }: Protocol.Page.Frame) => {
+      if (unreachableUrl && !this.docLoads.has(loaderId)) this.docLoads.set(loaderId, { loaderId, url: unreachableUrl, method: "GET", startedAt: Date.now(), errorText: unseenFailure || "net::ERR_FAILED" });
+    };
     this.session.on("Page.frameNavigated", (e) => {
       if (e.frame.id === this.main.frameId && !e.frame.parentId) {
         navigated = true;
+        failedUnseen(e.frame);
         this._url = e.frame.url;
         this.main.url = e.frame.url;
         this.lastNavigationAt = Date.now();
@@ -800,6 +814,7 @@ export class Page {
     this.session.on("Network.loadingFailed", (e) => {
       const id = docRequests.get(e.requestId);
       const load = id ? this.docLoads.get(id) : undefined;
+      if (!id && e.type === "Document" && !e.canceled) unseenFailure = e.errorText;
       if (!load || load.errorText) return;
       load.errorText = e.errorText;
       if (e.canceled) load.canceled = true;
@@ -841,7 +856,10 @@ export class Page {
     const { frameTree } = await this.session.send("Page.getFrameTree");
     (this.main as { frameId: string }).frameId = frameTree.frame.id;
     // A navigation seen meanwhile is at least as new as the tree.
-    if (!navigated) this._url = frameTree.frame.url;
+    if (!navigated) {
+      this._url = frameTree.frame.url;
+      failedUnseen(frameTree.frame);
+    }
     // A commit seen meanwhile is the newer document. Learning the document's identity is a change too: a capture
     // that began before it is bound to none.
     if (!this.documentSeq) {
@@ -854,6 +872,7 @@ export class Page {
     await this.session.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
     this._ready = true;
     this._readyResolve();
+    this._setUpResolve();
   }
 
   private async initFrameSession(frame: FrameSession): Promise<void> {
@@ -921,6 +940,7 @@ export class Page {
     // Chrome hands the new renderer what was sent, in order, before it commits the tab's first document.
     const inits = this.browser.sessionInitializers.map((init) => init(frame).catch(() => undefined));
     const released = s.send("Runtime.runIfWaitingForDebugger").catch(() => undefined);
+    if (frame === this.main) this._setUpResolve();
     await Promise.all([enabled, ...inits, released]);
   }
 
@@ -963,6 +983,7 @@ export class Page {
     if (this.closedReason) return;
     this.closedReason = reason;
     this._readyResolve(); // never leave a whenReady waiter hanging if the page died mid-init
+    this._setUpResolve();
     this.main._dispose();
     this.emitter.emit("closed", reason);
   }
