@@ -266,9 +266,11 @@ export function asksAccountIdentifier(question: string): boolean {
 /**
  * A plan's criterion about how the sign-in is done ("The account email was entered", "The 4-digit text-message code was
  * entered and accepted"), not that the person is signed in: a person signed in already, or signed in another way, would
- * fail it. Kept when it says a signed-in state, or when the value is one the task itself is about (`task` names it).
+ * fail it. Kept when it says a signed-in state, when the value is one the task itself is about (`task` names it), and
+ * always when it says what must not happen ("No password or verification code is entered").
  */
 export function signInStepOnly(criterion: string, task: string): boolean {
+  if (/\b(?:no|not|nor|none|nothing|nobody|never|without|before|avoid\w*|stop\w*|refus\w*|unless|if|\w+n['’]t|cannot)\b/i.test(criterion)) return false;
   if (/\b(?:signed|logged)[- ]?(?:in|out)\b/i.test(criterion) || !/\b(?:enter(?:ed)?|typed|submitted|provided|requested|received|accepted|used|filled)\b/i.test(criterion)) return false;
   if (/\b(?:new|chang\w*|updat\w*|reset|sav(?:ed|ing) (?:to|on|in)|promo\w*|coupon|discount|voucher|gift|referral|postal|pin ?code|zip|country|product|item|tracking|form)\b/i.test(criterion)) return false;
   const what = /\b(?:otp|one[- ]time|passcode|verification code|security code|(?:text|sms|text[- ]message|e-?mail(?:ed)?|login|log-in|sign-in|\d-digit)[- ](?:\w+[- ])?code)\b/i.test(criterion)
