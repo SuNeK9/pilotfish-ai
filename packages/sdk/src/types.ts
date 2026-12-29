@@ -446,6 +446,36 @@ export interface BrowserEvent {
   [key: string]: unknown;
 }
 
+/** A line of a browser's page log: a page a tab showed or could not load, a request that failed, a tab that crashed. */
+export interface PageLogEntry {
+  /** Epoch ms. */
+  at: number;
+  type: "page" | "request" | "crash" | (string & {});
+  /** 1 for the first tab, 2 for the next. */
+  tab: number;
+  /** Origin and path: no query, and "…" for what looks like a secret. */
+  url: string;
+  /** Left out for a GET. */
+  method?: string;
+  status?: number;
+  /** Why there was no answer, such as ERR_NAME_NOT_RESOLVED. */
+  error?: string;
+  /** What a failed request was for: script, image, fetch… */
+  resource?: string;
+  /** How many times, when more than once. */
+  count?: number;
+}
+
+export interface PageLog {
+  id: string;
+  /** Oldest first. */
+  entries: PageLogEntry[];
+  /** Send it as `after` for what came since. */
+  cursor: number;
+  /** The log was full: what came later is not in it. */
+  truncated: boolean;
+}
+
 /** A cloud browser session. Times are epoch ms. */
 export interface ManagedBrowser {
   id: string;

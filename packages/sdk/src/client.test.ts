@@ -323,6 +323,14 @@ describe("cloud browser sessions", () => {
     expect(s.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["POST /browsers/brw_1/connect", "DELETE /browsers/brw_1", "GET /browsers/brw_1", "GET /browsers/brw_1/usage"]);
   });
 
+  it("reads its page log, and what came since", async () => {
+    const log = { id: "brw_1", entries: [{ at: 1, type: "page", tab: 1, url: "https://books.example/", status: 200 }], cursor: 7, truncated: false };
+    const s = scripted([() => json(log), () => json({ ...log, entries: [] })]);
+    expect(await s.client().browsers.log("brw_1")).toEqual(log);
+    await s.client().browsers.log("brw_1", { after: 7 });
+    expect(s.calls.map((c) => `${c.method} ${c.url.pathname}${c.url.search}`)).toEqual(["GET /browsers/brw_1/log", "GET /browsers/brw_1/log?after=7"]);
+  });
+
   it("waits until it runs; one that did not start or is over throws, with why", async () => {
     const s = scripted([() => json(brw()), () => json(brw({ status: "running" }))]);
     expect((await s.client().browsers.waitUntilRunning("brw_1", { pollMs: 1 })).status).toBe("running");

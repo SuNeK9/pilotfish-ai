@@ -385,6 +385,37 @@ class ManagedBrowser(TypedDict, total=False):
     events: List[Dict[str, Any]]
 
 
+class PageLogEntry(TypedDict, total=False):
+    """A line of a browser's page log. ``type``: "page" (a page a tab showed or could not load), "request" (one that
+    failed) or "crash"."""
+
+    #: Epoch ms.
+    at: int
+    type: str
+    #: 1 for the first tab, 2 for the next.
+    tab: int
+    #: Origin and path: no query, and "…" for what looks like a secret.
+    url: str
+    #: Left out for a GET.
+    method: str
+    status: int
+    #: Why there was no answer, such as ERR_NAME_NOT_RESOLVED.
+    error: str
+    #: What a failed request was for: script, image, fetch…
+    resource: str
+    #: How many times, when more than once.
+    count: int
+
+
+class PageLog(TypedDict):
+    """``entries`` oldest first; ``cursor`` goes in ``after`` for what came since; ``truncated``: the log was full."""
+
+    id: str
+    entries: List[PageLogEntry]
+    cursor: int
+    truncated: bool
+
+
 class BrowserConnection(TypedDict):
     """A new connect URL. ``expiresAt`` is epoch ms."""
 

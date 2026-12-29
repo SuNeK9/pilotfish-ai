@@ -273,11 +273,14 @@ finally:
     pf.browsers.end(b["id"])  # closing your client only disconnects it
 ```
 
-`browsers`: `create`, `get`, `list`, `iterate`, `connect`, `end`, `usage` and `wait_until_running`. `create` takes `ip`
+`browsers`: `create`, `get`, `list`, `iterate`, `connect`, `end`, `log`, `usage` and `wait_until_running`. `create` takes `ip`
 (as on a task), `country`, `profile` (a saved login), `startUrl`, `viewport`, `keepAlive`, `maxMinutes` (60; up to
 360), `solveCaptchas`, `blockAds`, `record` and `metadata` (your own labels, which `list(metadata=...)` finds). Treat
 `connectUrl` as a password. It is only in the answers of `create` and `connect`, and `connect` makes a new one: the old
 one stops working.
+
+`log(id)` says why a run went wrong: the pages it was on and how each answered, the requests that failed, and tabs that
+crashed.
 
 A browser ends 60 seconds after its last client leaves, unless you set `keepAlive`. `endReason` and `endMessage` say why
 it ended, and `wait_until_running` raises `BrowserEndedError` when it did not start. A client whose connection drops can

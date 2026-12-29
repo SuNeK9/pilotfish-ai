@@ -11,6 +11,7 @@ import type {
   BrowserRequest,
   BrowserStatus,
   BrowserUsage,
+  PageLog,
   Connector,
   ConnectorCall,
   ConnectorCallOptions,
@@ -676,6 +677,13 @@ export class Browsers {
   /** End it. Safe to call again: a browser that is over answers as it is. */
   end(id: string): Promise<ManagedBrowser> {
     return this.c.request("DELETE", `/browsers/${enc(id)}`);
+  }
+  /**
+   * Its page log: the pages it was on and how each answered, the requests that failed, tabs that crashed. While it runs
+   * and for as long as its replay is kept; empty with `record: false`. `after`: the `cursor` of an earlier answer.
+   */
+  log(id: string, o: { after?: number } = {}): Promise<PageLog> {
+    return this.c.request("GET", `/browsers/${enc(id)}/log`, { query: { ...o } });
   }
   /** What it has used so far, and what that costs. */
   async usage(id: string): Promise<BrowserUsage> {

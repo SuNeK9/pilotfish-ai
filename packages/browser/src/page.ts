@@ -20,7 +20,7 @@ import type { CDPSession, Protocol } from "@pilotfish/cdp";
 import { CDPError } from "@pilotfish/cdp";
 import type { Browser } from "./browser.js";
 import { NetworkTracker, waitForNetworkIdle, isNoiseRequest, isMainDocument, siteOf, PROXY_ERROR_HEADER, type RequestInfo } from "./network.js";
-import type { DataRefusal, WriteRequest } from "./network.js";
+import type { DataRefusal, FailedRequest, WriteRequest } from "./network.js";
 import { describeKey, parseShortcut, type KeyDescriptor } from "./keys.js";
 import { READ_ONLY_GUARD } from "./write-guard.js";
 import { inputDriver, type InputDriver } from "./input-driver.js";
@@ -349,7 +349,10 @@ export class FrameSession {
     readonly frameId: string,
     readonly parent: FrameSession | null,
   ) {
-    this.network = new NetworkTracker(session);
+    this.network = new NetworkTracker(session, (r) => {
+      // The tab's own document is not one of its requests: Page.documentLoad says how that went.
+      if (r.type !== "Document" || parent || r.frameId !== this.frameId) page._requestFailed(r);
+    });
     this.url = session.targetInfo?.url ?? "";
     // Execution contexts belong to a document. A cross-document navigation of
     // this frame destroys the isolated world, so forget the cached id.
@@ -521,6 +524,8 @@ export interface PageEvents {
   navigated: (url: string) => void;
   crashed: (reason: string) => void;
   closed: (reason: string) => void;
+  /** Something the page asked for got no answer, or one of 400 or more (its own document aside: `documentLoad`). */
+  requestFailed: (request: FailedRequest) => void;
   console: (entry: { level: string; text: string }) => void;
   popup: (page: Page) => void;
 }
@@ -960,6 +965,11 @@ export class Page {
     this._readyResolve(); // never leave a whenReady waiter hanging if the page died mid-init
     this.main._dispose();
     this.emitter.emit("closed", reason);
+  }
+
+  /** @internal */
+  _requestFailed(r: FailedRequest): void {
+    this.emitter.emit("requestFailed", r);
   }
 
   /** @internal */

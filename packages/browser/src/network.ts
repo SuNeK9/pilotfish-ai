@@ -229,6 +229,18 @@ export interface SocketActivity {
  */
 export const BODY_GRACE_MS = 1_000;
 
+/** A request that got no answer, or an answer of 400 or more. */
+export interface FailedRequest {
+  url: string;
+  method: string;
+  /** What it was for, in Chrome's words: Document, Script, Image, XHR, Fetch… */
+  type: string;
+  frameId?: string;
+  status?: number;
+  /** Chrome's error text (net::ERR_…): there was no answer. */
+  errorText?: string;
+}
+
 /** A request in flight: what it is, which document made it, and when its response headers arrived. */
 interface InflightRequest {
   url: string;
@@ -237,6 +249,7 @@ interface InflightRequest {
   loaderId?: string;
   /** The document that made it (requestWillBeSent documentURL): whose site a data request is first-party to. */
   documentUrl?: string;
+  method: string;
   startedAt: number;
   respondedAt?: number;
 }
@@ -261,11 +274,15 @@ export class NetworkTracker {
   /** Requests that have been in flight longer than this are ignored for idleness (long-poll, SSE, media). */
   longPollMs = 8_000;
 
-  constructor(private readonly session: CDPSession) {
+  constructor(
+    private readonly session: CDPSession,
+    /** Told of each request that failed (one the page gave up itself is not). */
+    private readonly onFailed?: (r: FailedRequest) => void,
+  ) {
     this.disposers.push(
       session.on("Network.requestWillBeSent", (e) => {
         const frame = e.frameId ? { frameId: e.frameId } : {};
-        this.inflight.set(e.requestId, { url: e.request.url, type: e.type ?? "Other", ...frame, ...(e.loaderId ? { loaderId: e.loaderId } : {}), ...(e.documentURL ? { documentUrl: e.documentURL } : {}), startedAt: Date.now() });
+        this.inflight.set(e.requestId, { url: e.request.url, type: e.type ?? "Other", ...frame, ...(e.loaderId ? { loaderId: e.loaderId } : {}), ...(e.documentURL ? { documentUrl: e.documentURL } : {}), method: e.request.method.toUpperCase(), startedAt: Date.now() });
         this.recent.push({ t: Date.now(), url: e.request.url, type: e.type ?? "Other", ...frame });
         if (this.recent.length > 400) this.recent.shift();
         this.total++;
@@ -285,6 +302,7 @@ export class NetworkTracker {
         const r = this.inflight.get(e.requestId);
         if (r) r.respondedAt = Date.now();
         if (r) this.refused(e.requestId, r, e.type ?? r.type, e.response.status, e.response.headers ?? {});
+        if (r && e.response.status >= 400) this.onFailed?.({ url: r.url, method: r.method, type: e.type ?? r.type, ...(r.frameId ? { frameId: r.frameId } : {}), status: e.response.status });
       }),
       // A frame that committed another document: what its earlier document still had in flight is not this page's to
       // wait for (Chrome does not always end it: a body nobody read stayed "in flight" on every later page).
@@ -304,6 +322,8 @@ export class NetworkTracker {
         if (!e.canceled) this.failed++;
         const w = this.writes.get(e.requestId);
         if (w) w.failed = e.canceled ? "canceled" : e.errorText;
+        const r = this.inflight.get(e.requestId);
+        if (r && !e.canceled && r.respondedAt === undefined) this.onFailed?.({ url: r.url, method: r.method, type: e.type ?? r.type, ...(r.frameId ? { frameId: r.frameId } : {}), errorText: e.errorText });
         this.finish(e.requestId);
       }),
       session.on("Network.requestServedFromCache", (e) => this.finish(e.requestId)),

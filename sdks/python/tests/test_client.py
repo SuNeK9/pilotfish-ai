@@ -700,6 +700,16 @@ def test_browsers_started_listed_reconnected_and_ended(mode: str) -> None:
 
 
 @pytest.mark.parametrize("mode", MODES)
+def test_browsers_page_log(mode: str) -> None:
+    log = {"id": "brw_1", "entries": [{"at": 1, "type": "page", "tab": 1, "url": "https://books.example/", "status": 200}], "cursor": 7, "truncated": False}
+    s = scripted(js(log), js({**log, "entries": []}))
+    c = s.client(mode)
+    assert resolve(c.browsers.log("brw_1")) == log
+    resolve(c.browsers.log("brw_1", after=7))
+    assert [(x.url.path, dict(x.url.params)) for x in s.calls] == [("/browsers/brw_1/log", {}), ("/browsers/brw_1/log", {"after": "7"})]
+
+
+@pytest.mark.parametrize("mode", MODES)
 def test_browsers_iterate_walks_every_page(mode: str) -> None:
     limit = {"open": 0, "max": 3}
     s = scripted(js({"browsers": [brw()], "nextCursor": "c2", "limit": limit}), js({"browsers": [brw(id="brw_2")], "nextCursor": None, "limit": limit}))

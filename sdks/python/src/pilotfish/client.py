@@ -22,6 +22,7 @@ from .types import (
     Batch,
     BrowserConnection,
     BrowserUsage,
+    PageLog,
     BuilderSession,
     Connector,
     ConnectorCall,
@@ -660,6 +661,11 @@ class Browsers:
         """End it. Safe to call again: a browser that is over answers as it is."""
         return self._c.request("DELETE", f"/browsers/{enc(id)}")
 
+    def log(self, id: str, *, after: Optional[int] = None) -> PageLog:
+        """Its page log: the pages it was on and how each answered, the requests that failed, tabs that crashed. While it
+        runs and for as long as its replay is kept; empty with ``record=False``. ``after``: an earlier ``cursor``."""
+        return self._c.request("GET", f"/browsers/{enc(id)}/log", query={"after": after})
+
     def usage(self, id: str) -> BrowserUsage:
         """What it has used so far, and what that costs."""
         return self._c.request("GET", f"/browsers/{enc(id)}/usage")["usage"]
@@ -1144,6 +1150,9 @@ class AsyncBrowsers:
 
     async def end(self, id: str) -> ManagedBrowser:
         return await self._c.request("DELETE", f"/browsers/{enc(id)}")
+
+    async def log(self, id: str, *, after: Optional[int] = None) -> PageLog:
+        return await self._c.request("GET", f"/browsers/{enc(id)}/log", query={"after": after})
 
     async def usage(self, id: str) -> BrowserUsage:
         return (await self._c.request("GET", f"/browsers/{enc(id)}/usage"))["usage"]

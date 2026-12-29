@@ -15,7 +15,7 @@ export { Page, FrameSession, ActionError, sleep, addWorkerInitializer, NAV_COMMI
 export type { WaitUntil, SettleOptions, SettleResult, WriteSummary, DialogInfo, DialogHandler, Point, Rect, PageEvents } from "./page.js";
 export type { InputPhase, NavigateResult, WorkerInitializer, DocumentLoad, FlushResult } from "./page.js";
 export { NetworkTracker, waitForNetworkIdle, isNoiseRequest, isAdFrameUrl, isMainDocument, siteOf, publicSiteOf, PROXY_ERROR_HEADER, classifyRefusal } from "./network.js";
-export type { NetworkStats, WriteRequest, RequestInfo, RequestFilter, DataRefusal, RefusalInput } from "./network.js";
+export type { NetworkStats, WriteRequest, RequestInfo, RequestFilter, FailedRequest, DataRefusal, RefusalInput } from "./network.js";
 export { parseShortcut, describeKey } from "./keys.js";
 export { stockLocale, stockLanguages, stockIntlLocale } from "./chrome-locale.js";
 export { CHROME_SERVICE_HOSTS, isNonPublicAddress } from "./network.js";
