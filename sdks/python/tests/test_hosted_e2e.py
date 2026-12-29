@@ -89,8 +89,11 @@ def test_runs_a_task_to_its_result_streams_its_events_follows_up_and_lists_it(pf
     assert done["status"] == "done"
     assert "1,250 points" in done["result"]["result"]
     assert done["cost"]["totalUsd"] >= 0
-    # Every event once: the whole list equals what the stream gave.
-    assert [e["type"] for e in pf.tasks.events(t["id"])] == types
+    # Every event once: the whole list equals what the stream gave. Only the browser's closing may come after: the
+    # stream ends with the task, and the browser closes behind its result.
+    kept = [e["type"] for e in pf.tasks.events(t["id"])]
+    assert kept[: len(types)] == types
+    assert [k for k in kept[len(types) :] if k != "browser_closed"] == []
     # A follow-up carries on in the same session.
     nxt = pf.tasks.follow_up(t["id"], "read the points again")
     assert nxt["threadId"] == t["threadId"]
