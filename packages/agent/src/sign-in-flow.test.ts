@@ -201,6 +201,22 @@ describe("asksSignIn", () => {
   });
 });
 
+it("a question for the email or phone the person's account already has is the sign-in's", async () => {
+  const { asksAccountIdentifier: a } = await import("./sign-in-flow.js");
+  for (const q of ["What email address is your Deskly account registered with?", "Which mobile number is linked to your account?", "What is the email on your Deskly account?", "What is your Greenbasket account's phone number?", "Which phone number do you use for your account on shop.example?", "What's your account email?", "What email is associated with the account?", "Which email address should I use for your Deskly account?"]) expect(a(q), q).toBe(true);
+  for (const q of ["What new email should your account have?", "Which phone number should I change your account to?", "Which mobile number is registered with your bank account?", "What phone number is on the electricity account you want to pay?", "What email should the account statement be sent to?", "Which account should I pay from?", "What is your account number?", "Which email should the receipt go to?", "What email address should I use to create the account?", "Which of your accounts is this for?", "What phone number should the delivery partner call?", "What is the recipient's email for the account transfer?", "Which mobile number do you want to recharge?"]) expect(a(q), q).toBe(false);
+});
+
+it("a criterion about how the sign-in is done, not that it is", async () => {
+  const { signInStepOnly: s } = await import("./sign-in-flow.js");
+  const task = "Open https://shop.example/login and sign in to my account, then stop.";
+  for (const c of ["The account email was entered on https://shop.example/login", "The 4-digit text-message code was entered and accepted", "The one-time code was entered", "The person's phone number was typed into the login field", "An OTP was requested and received", "The account password was submitted"]) expect(s(c, task), c).toBe(true);
+  for (const c of ["The page shows the person signed in to their account", "The person is signed in after the OTP was accepted", "No other action was taken after signing in", "The promo code SAVE10 was entered and accepted", "The new phone number was entered and saved", "The delivery PIN code was entered", "The email address on the contact form was filled with ada@example.com", "The order total is reported", "The new password was accepted"]) expect(s(c, task), c).toBe(false);
+  // What the task itself is about stays.
+  expect(s("The password hunter2 was entered", "try the password hunter2 on shop.example and tell me the error")).toBe(false);
+  expect(s("The verification code was entered", "sign in and enter the code 123456")).toBe(false);
+});
+
 describe("onePageOfEachKind", () => {
   const at = (from: string, links: string[], seen = new Set<string>()) => onePageOfEachKind(links.map((l) => new URL(l, from).href), from, seen).map((u) => new URL(u).pathname);
 

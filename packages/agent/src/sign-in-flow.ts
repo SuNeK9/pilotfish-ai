@@ -249,6 +249,38 @@ const SIGN_IN_WORD = /\b(?:sign|log)[- ]?(?:in|on|into)\b|\blogin\b/i;
 const IDENTIFIER_WORD = /\b(?:e-?mail|phone|mobile|number|account|user ?id)\b/i;
 export const asksSignIn = (question: string): boolean => SIGN_IN_ASK.test(question) || (SIGN_IN_WORD.test(question) && IDENTIFIER_WORD.test(question));
 
+/**
+ * A question for the email or phone the person's account already has ("What email address is your account registered
+ * with?", "Which mobile number is linked to your account?"): what signing in asks, in other words, so the sign-in's to
+ * ask, and never when a login is saved. Only on a task that signs in (the plan's `account`): elsewhere a registered
+ * number may be what a form needs. Never a value to set or change, nor another kind of account (a bank's, a bill's).
+ * 29 Dec, live: a saved phone number, and the plan asked for the account's email before starting.
+ */
+export function asksAccountIdentifier(question: string): boolean {
+  const q = question.replace(/\s+/g, " ");
+  if (!/\b(?:e-?mail(?: address| id)?|phone|mobile|user ?id|user ?name)\b/i.test(q) || !/\baccount\b/i.test(q)) return false;
+  if (/\b(?:new|chang\w*|updat\w*|replac\w*|creat\w*|open(?:ing)?|add(?:ed|ing)?|set|recover\w*|send|sent|deliver\w*|contact|call|receipt|invoice|confirmation|recharge|top[- ]?up|bill\w*|bank|card|wallet|upi|electricity|gas|water|consumer|loan|insurance|someone|friend|recipient|their|his|her)\b/i.test(q)) return false;
+  return /\b(?:registered|associated|linked|connected|tied|on file|on|for|with|use[sd]?|under|your)\b/i.test(q);
+}
+
+/**
+ * A plan's criterion about how the sign-in is done ("The account email was entered", "The 4-digit text-message code was
+ * entered and accepted"), not that the person is signed in: a person signed in already, or signed in another way, would
+ * fail it. Kept when it says a signed-in state, or when the value is one the task itself is about (`task` names it).
+ */
+export function signInStepOnly(criterion: string, task: string): boolean {
+  if (/\b(?:signed|logged)[- ]?(?:in|out)\b/i.test(criterion) || !/\b(?:enter(?:ed)?|typed|submitted|provided|requested|received|accepted|used|filled)\b/i.test(criterion)) return false;
+  if (/\b(?:new|chang\w*|updat\w*|reset|sav(?:ed|ing) (?:to|on|in)|promo\w*|coupon|discount|voucher|gift|referral|postal|pin ?code|zip|country|product|item|tracking|form)\b/i.test(criterion)) return false;
+  const what = /\b(?:otp|one[- ]time|passcode|verification code|security code|(?:text|sms|text[- ]message|e-?mail(?:ed)?|login|log-in|sign-in|\d-digit)[- ](?:\w+[- ])?code)\b/i.test(criterion)
+    ? /\b(?:otp|code|passcode|one[- ]time)\b/i
+    : /\bpassword\b/i.test(criterion)
+      ? /\bpassword\b/i
+      : /\b(?:account|login|log-in|sign-in|registered|person's)(?:'s)? (?:e-?mail|phone|mobile|user ?name)\b/i.test(criterion)
+        ? /\b(?:e-?mail|phone|mobile|number|user ?name)\b/i
+        : null;
+  return !!what && !what.test(task);
+}
+
 /** Where a site's sign-in stands in a run. */
 export type SignInStage = "start" | "identifier" | "code_sent" | "code_given" | "accepted" | "signed_in" | "refused";
 
