@@ -203,6 +203,8 @@ repair or a new tool on pilotfish's own connectors is for super admins; on your 
 
 A cloud browser your own code drives. `create` answers with a `connectUrl` that Playwright, Puppeteer or any CDP
 client connects to. No agent and no model runs: you pay for the browser's time and what it uses.
+We turn them on for each organization when you ask: [Get access](https://pilotfish.gai.ventures/docs/browsers#get-access).
+Until then every call throws `PermissionDeniedError` with code `browsers_not_enabled`.
 Limits, prices and every end reason: [Managed browsers](https://pilotfish.gai.ventures/docs/browsers).
 
 ```ts
@@ -235,7 +237,7 @@ open, and how many it may have at once.
 
 Every error is the API's `{error, code, hint, docs, fields, retryAfterS}` as an exception: `BadRequestError` (400,
 with `fields`), `AuthenticationError` (401), `PaymentRequiredError` (402: `no_credits`, `allocation_used`,
-`org_limit`), `PermissionDeniedError` (403), `NotFoundError` (404), `ConflictError` (409: `one_session`,
+`org_limit`), `PermissionDeniedError` (403: `browsers_not_enabled`), `NotFoundError` (404), `ConflictError` (409: `one_session`,
 `identity_busy`, `browser_ended`), `RateLimitError` (429, with `retryAfterS`), `ServerError` (5xx), `ConnectionError`,
 `BrowserEndedError` from `browsers.waitUntilRunning`, and `WaitTimeoutError` from `wait` (the task carries on). All extend `PilotfishError`.
 

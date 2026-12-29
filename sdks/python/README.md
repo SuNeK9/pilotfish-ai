@@ -254,6 +254,8 @@ edit it.
 
 A cloud browser your own code drives. `create` answers with a `connectUrl` that Playwright or any CDP client connects
 to. No agent and no model runs: you pay for the browser's time and what it uses.
+We turn them on for each organization when you ask: [Get access](https://pilotfish.gai.ventures/docs/browsers#get-access).
+Until then every call raises `PermissionDeniedError` with code `browsers_not_enabled`.
 Limits, prices and every end reason: [Managed browsers](https://pilotfish.gai.ventures/docs/browsers).
 
 ```python
@@ -299,7 +301,7 @@ Every API error is raised as its class, with the API's `code`, `hint`, `docs`, `
 | `BadRequestError` | 400, 422 | `invalid_request` with `fields`, `invalid_schema` |
 | `AuthenticationError` | 401 | no key, a wrong or revoked one |
 | `PaymentRequiredError` | 402 | `no_credits`, `allocation_used`, `org_limit` |
-| `PermissionDeniedError` | 403 | `admins_only` |
+| `PermissionDeniedError` | 403 | `admins_only`, `browsers_not_enabled` |
 | `NotFoundError` | 404, 410 | no such task, batch, browser or identity |
 | `ConflictError` | 409 | `one_session`, `identity_busy`, `shared_project`, `browser_ended` |
 | `RateLimitError` | 429 | `rate_limited`, `queue_full`, `start_rate`, `browser_limit`, `browsers_busy` |

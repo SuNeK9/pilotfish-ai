@@ -141,7 +141,7 @@ print(task["result"]["result"])
 ```
 
 Have a browser agent of your own? `pf.browsers.create()` starts a managed browser in pilotfish's cloud, and Playwright,
-Puppeteer or any CDP client connects to it: <https://pilotfish.gai.ventures/docs/browsers>.
+Puppeteer or any CDP client connects to it. They are turned on per organization, on request: <https://pilotfish.gai.ventures/docs/browsers#get-access>.
 
 Docs: <https://pilotfish.gai.ventures/docs/sdk>. Sources: `packages/sdk` (TypeScript) and `sdks/python` (Python).
 

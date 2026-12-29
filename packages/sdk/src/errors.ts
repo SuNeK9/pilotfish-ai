@@ -44,7 +44,7 @@ export class BadRequestError extends PilotfishError {}
 export class AuthenticationError extends PilotfishError {}
 /** 402: out of credits (`no_credits`), an allowance used (`allocation_used`), or the org's monthly limit (`org_limit`). */
 export class PaymentRequiredError extends PilotfishError {}
-/** 403: not allowed for this key or person (`admins_only`, `shared_project`…). */
+/** 403: not allowed for this key or person (`admins_only`, `shared_project`, `browsers_not_enabled`…). */
 export class PermissionDeniedError extends PilotfishError {}
 /** 404: no such task, batch, browser or identity, or not one this key may see. */
 export class NotFoundError extends PilotfishError {}

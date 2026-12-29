@@ -28,7 +28,7 @@ Want a browser on your own computer for free, driven by your agent's own model, 
 [`@gaiventures/pilotfish-mcp`](https://www.npmjs.com/package/@gaiventures/pilotfish-mcp) instead.
 
 Have a browser agent of your own, and only need the browser? See
-[managed browsers](https://pilotfish.gai.ventures/docs/browsers).
+[managed browsers](https://pilotfish.gai.ventures/docs/browsers), turned on for your organization when you ask.
 
 [![pilotfish (managed) MCP server](https://mcprush.com/badge/pilotfish-managed-mcp/card.svg)](https://mcprush.com/to/pilotfish-managed-mcp?ref=badge)
 
