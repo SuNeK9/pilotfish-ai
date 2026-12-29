@@ -11,5 +11,5 @@ const draw = () => {
   }));
 };
 draw();
-setTimeout(draw, 300);
+document.getElementById("list").addEventListener("pointerover", draw, { once: true });
 </script></body></html>

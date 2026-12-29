@@ -13,10 +13,10 @@
   },
   "late-rerender": {
     "calls": 3,
-    "chars": 865
+    "chars": 730
   },
   "shadow-checkout": {
     "calls": 3,
-    "chars": 675
+    "chars": 695
   }
 }

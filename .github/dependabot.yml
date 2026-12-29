@@ -6,6 +6,9 @@ updates:
     groups:
       development: { dependency-type: development, update-types: [minor, patch] }
     open-pull-requests-limit: 5
+    # A new major version is a change someone chooses and tests. Security fixes still come by themselves.
+    ignore:
+      - { dependency-name: "*", update-types: ["version-update:semver-major"] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }

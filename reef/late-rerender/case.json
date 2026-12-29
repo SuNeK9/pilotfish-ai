@@ -1,7 +1,7 @@
 {
-  "title": "The list is rebuilt while you look at it",
+  "title": "The list is rebuilt under the pointer",
   "by": "pilotfish",
-  "why": "A framework replaces every node after load, so a handle taken from the first render is stale.",
+  "why": "The list is rebuilt the moment the pointer reaches it, so the button that was found is gone before it is pressed.",
   "steps": [
     {
       "click": "Open Beta"
