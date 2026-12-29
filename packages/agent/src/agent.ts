@@ -80,8 +80,8 @@ import {
   type SignupDetails,
   type SolveChallenge,
 } from "./interventions.js";
-import { asksForCode, asksSignInDetails, signInFields, dialCodeIn, fitPhone, isAuthPath, looksLikePhone, providerSite, readSignIn, SIGN_IN_WAY_USED_UP, signInHasForm, signInHowWords, signInPreference, signInUnclear, signsInThemselves, namesProvider, type SignInSeen, type SignInWay } from "./sign-in.js";
-import { asksAccountIdentifier, chooseSignInMethod, CODE_EXPIRED, codeInsteadControl, fieldTakes, IDENTIFIER_PLACEHOLDER, identifierFits, identifierMismatch, NEXT_CONTROL, NOT_NEXT, greetsSomeone, onePageOfEachKind, OTHER_WAYS, SECRET_NAME, sendsCode, SignInFlows, takesWords, unresolvedPlaceholders, wayControl, wordsIdentifier, type FieldTakes, type IdentifierKind } from "./sign-in-flow.js";
+import { asksForCode, asksSignInDetails, signInFields, callingCode, dialCodeIn, fitPhone, phoneCodeClash, isAuthPath, looksLikePhone, providerSite, readSignIn, SIGN_IN_WAY_USED_UP, signInHasForm, signInHowWords, signInPreference, signInUnclear, signsInThemselves, namesProvider, type SignInSeen, type SignInWay } from "./sign-in.js";
+import { asksAccountIdentifier, chooseSignInMethod, CODE_EXPIRED, codeInsteadControl, idRefusal, fieldTakes, IDENTIFIER_PLACEHOLDER, identifierFits, identifierMismatch, NEXT_CONTROL, NOT_NEXT, greetsSomeone, onePageOfEachKind, OTHER_WAYS, SECRET_NAME, sendsCode, SignInFlows, takesWords, unresolvedPlaceholders, wayControl, wordsIdentifier, type FieldTakes, type IdentifierKind } from "./sign-in-flow.js";
 import { failureLines, isRetryLabel, RepeatFailures, repeatFailureNudge } from "./repeat-failure.js";
 import type { ElementHandle, InterruptInput, Interruption } from "@pilotfish/perception";
 
@@ -134,6 +134,33 @@ function ownWordsOf(task: string): string {
   return i >= 0 ? task.slice(i + 7) : task;
 }
 
+/** The country code an option of a country list stands for ("India (+91)", or its value "+91", "91" in a list named for codes). */
+function optionDial(list: SnapNode, o: { value: string; label: string }): string | undefined {
+  const d = dialCodeIn([o.label, o.value]);
+  if (d) return d;
+  const named = /\b(?:country|dial(?:ing)?|calling|isd|phone)[\s_-]*(?:code)?\b/i.test(`${list.name ?? ""} ${list.attrs["name"] ?? ""} ${list.attrs["id"] ?? ""} ${list.attrs["aria-label"] ?? ""} ${list.attrs["autocomplete"] ?? ""}`);
+  return named && /^\d{1,4}$/.test(o.value.trim()) && callingCode(o.value.trim()) === o.value.trim() ? `+${o.value.trim()}` : undefined;
+}
+
+/** The country list beside a phone field (its ancestors' nodes, three up) that has an option for `dial` ("+91"), and that option's value. */
+function codeListFor(node: SnapNode, dial: string): { ref: string; value: string } | null {
+  let a: SnapNode | null = node.parent;
+  for (let i = 0; a && i < 3; i++, a = a.parent) {
+    const stack = [...a.children];
+    for (let k = 0; stack.length && k < 60; k++) {
+      const n = stack.shift()!;
+      if (n.tag === "select" && n.ref && n.visible) {
+        const fits = (n.options ?? []).filter((o) => optionDial(n, o) === dial);
+        // Several countries share a code ("+1"): the one already picked, else the largest, else the first.
+        const o = fits.find((x) => x.selected) ?? fits.find((x) => /united states|\busa?\b/i.test(x.label)) ?? fits[0];
+        if (o) return { ref: n.ref, value: o.value };
+      }
+      stack.push(...n.children);
+    }
+  }
+  return null;
+}
+
 /** The texts near a field, buttons included (a country picker reads "+91"): its ancestors' nodes, three up. */
 function nearTexts(node: SnapNode): string[] {
   const near: string[] = [];
@@ -143,6 +170,12 @@ function nearTexts(node: SnapNode): string[] {
     while (stack.length && near.length < 60) {
       const n = stack.shift()!;
       if (n === node) continue;
+      // A list of countries says the one picked, never its first option.
+      if (n.tag === "select") {
+        const on = n.options?.find((o) => o.selected);
+        if (on) near.push(optionDial(n, on) ?? on.label);
+        continue;
+      }
       if (n.text) near.push(n.text);
       else if (n.name) near.push(n.name);
       stack.push(...n.children);
@@ -170,6 +203,9 @@ const CODE_SCREEN_WAIT_MS = 4_000;
 /** How long a sign-in question waits for a dialog still drawing to show its fields, buttons or code box, and how often it looks. */
 const SIGN_IN_DRAW_MS = 3_000;
 const SIGN_IN_POLL_MS = 400;
+/** How long a site has to say it does not take the number, email or username just sent, and how often the person is asked again in a run. */
+const ID_REFUSED_WAIT_MS = 2_000;
+const ID_ASKS = 3;
 
 /** Said once when most of the steps are gone and the last 8 got nowhere, with no stronger model to hand the run to. */
 /** Replies in a row cut off at the output limit before a leg ends (`loop`): each can take minutes. */
@@ -1550,6 +1586,8 @@ export interface RunShared {
   signIn?: SignInFlows;
   /** The logins the person gave on a sign-in question in this run, by site, as placeholders (`Agent.givenSignIn`): no executor asks again. */
   given?: Map<string, GivenSignIn>;
+  /** How many times a site refused what the person gave to sign in, by site (`Agent.refusedAsk`). */
+  refusedIds?: Map<string, number>;
   /** Steps the person approved in this run (site, kind of step, control): the same step is not asked again. */
   approved?: Set<string>;
   /** When the person last answered a question (ms), 0 for never. */
@@ -2187,6 +2225,10 @@ export class Agent {
    */
   private get givenSignIn(): Map<string, GivenSignIn> {
     return (this.shared.given ??= new Map());
+  }
+  /** How many times a site refused what the person gave to sign in, by site (`refusedAsk`), shared by the run's executors. */
+  private get refusedIds(): Map<string, number> {
+    return (this.shared.refusedIds ??= new Map());
   }
   /** Each site's sign-in in this run, shared by its executors (`RunShared.signIn`). */
   private get flows(): SignInFlows {
@@ -5022,6 +5064,10 @@ export class Agent {
       );
     }
     if (!node || sub.used.length !== 1 || raw.trim() !== `{{${sub.used[0]}}}`) return null;
+    // The page is set to another country's code and the field takes no code of its own: typed as it is, the digits are
+    // someone else's number.
+    const clash = looksLikePhone(sub.text) ? this.codeClash(sub.text, node) : null;
+    if (clash) return `Not typed: the country code beside this field is ${clash.shown}, and the person's number is a ${clash.own} number. Pick ${clash.own} in the country code list beside the field first, then type {{${sub.used[0]}}} (only the national number then goes in).`;
     const bad = identifierMismatch(sub.text, fieldTakes(node));
     if (!bad) return null;
     const what = bad.kind === "phone" ? "a phone number" : "an email address";
@@ -5029,6 +5075,15 @@ export class Agent {
       `Not typed: this field takes ${bad.words}, and {{${sub.used[0]}}} is ${what}; ${host} would refuse it. ` +
       `If the page offers a ${bad.kind === "phone" ? "phone or mobile" : "email"} way ("${bad.kind === "phone" ? "Use phone number" : "Continue with email"}", "Login with OTP"), open it and type it there; otherwise call ask_user with kind "login" saying ${host} asks for ${bad.words}, so the person gives that.`
     );
+  }
+
+  /** The number's own country code, when the page is set to another and the field cannot take the number whole (`phoneCodeClash`). */
+  private codeClash(value: string, node: SnapNode): { shown: string; own: string } | null {
+    const shown = dialCodeIn(nearTexts(node));
+    if (!shown) return null;
+    const max = Number(node.attrs["maxlength"]);
+    const own = phoneCodeClash(value, { dialCode: shown, digitsOnly: (node.attrs["type"] ?? "").toLowerCase() === "number", ...(Number.isFinite(max) && max > 0 ? { maxLength: max } : {}) });
+    return own ? { shown, own } : null;
   }
 
   /** Visible, editable inputs of a snapshot that take a phone number, an email or a username; a dialog's when one holds them. */
@@ -5223,14 +5278,16 @@ export class Agent {
    * the inbox, then the person, asked once), types it and submits. The model is not left to do these steps: "code login"
    * was answered three times in one real run and no number was ever typed. A code already on its way is not sent again.
    * `mismatch`: the page's only identifier fields take another kind (an email-only form given a phone number). Null: no
-   * field to type it into, or a step failed; the model gets the brief instead.
+   * field to type it into, or a step failed; the model gets the brief instead. `notTaken`: the site did not take it
+   * (its own words, or "" when only the field is marked): the person is asked again, never the same value sent again.
    */
-  private async codeLoginByHarness(site: string, name: string, kind: IdentifierKind, reason: string): Promise<ToolOutcome | { mismatch: FieldTakes } | null> {
+  private async codeLoginByHarness(site: string, name: string, kind: IdentifierKind, reason: string): Promise<ToolOutcome | { mismatch: FieldTakes } | { notTaken: string } | null> {
     if (!this.enabled.has("type") || !this.enabled.has("click") || !this.opts.interruptions) return null;
     const prev = this.lastSnapshot;
     const did: string[] = [];
     let pressed: ToolOutcome | null = null;
     let pressedAt = Infinity;
+    let was = "";
     if (!this.flows.pending(site)) {
       let look = await this.signInLook();
       let pick = this.identifierField(look.snap, kind);
@@ -5246,6 +5303,20 @@ export class Agent {
         }
       }
       if (!pick.field) return pick.other ? { mismatch: pick.other } : null;
+      was = pageText(look.snap, { maxChars: 20_000 });
+      // The page is set to another country's code than the number's own, and has a list to pick it from: picked first.
+      const value = kind === "phone" && this.enabled.has("select_option") ? this.secrets.personId(name) : undefined;
+      const own = value?.trim().startsWith("+") ? callingCode(value.replace(/\D/g, "")) : "";
+      const list = own ? codeListFor(pick.field, `+${own}`) : null;
+      if (list && dialCodeIn(nearTexts(pick.field)) !== `+${own}`) {
+        const r = await this.harnessStep("select_option", { ref: list.ref, values: [list.value] }, look.snap);
+        if (!r.isError) {
+          did.push(`picked +${own} in the country code list`);
+          look = await this.signInLook();
+          pick = this.identifierField(look.snap, kind);
+          if (!pick.field) return null;
+        }
+      }
       const typed = await this.harnessStep("type", { ref: pick.field.ref!, text: `{{${name}}}` }, look.snap);
       if (typed.isError) return null;
       did.push(`typed {{${name}}} into the ${kind === "phone" ? "phone number" : this.givenSignIn.get(site)?.username ? "username" : "email"} field`);
@@ -5269,10 +5340,47 @@ export class Agent {
     // The page asks for a password next and has a button for a code instead: the code, with nothing to remember.
     const instead = await this.codeInstead(site, reason);
     if (instead) return { ...instead, content: prefixContent(lead, instead.content) };
-    // No code step (a page that asks for a password next, an error under the field): the model reads the page.
+    // The site did not take it ("Invalid mobile number", its box still there): the person's to correct.
+    if (pressed) {
+      const refused = await this.idRefused(site, kind, was);
+      if (refused !== null) return { notTaken: refused };
+    }
+    // No code step (a page that asks for a password next): the model reads the page.
     const brief = `${lead}No code step showed after it. ${this.givenBrief(site, readSignIn((this.lastSnapshot ?? prev)?.nodes ?? []))}`;
     if (pressed) return { ...pressed, content: prefixContent(brief, pressed.content) };
     return await this.withEvidence(async () => undefined, "ask_user: login", () => brief, { settle: false });
+  }
+
+  /**
+   * The site refused the identifier given: its box still shows, and the page says so in words it did not show before, or
+   * marks the box. The words (scrubbed, "" when only the box is marked), or null when it did not. Read until the page is
+   * past the box, says it, or ID_REFUSED_WAIT_MS passed (a site checks a number after the press).
+   */
+  private async idRefused(site: string, kind: IdentifierKind, before: string | null): Promise<string | null> {
+    const until = Date.now() + (before === null ? 0 : ID_REFUSED_WAIT_MS);
+    for (;;) {
+      const look = await this.signInLook();
+      if (look.state !== "known" || siteOf(safeHost(look.snap.url)) !== site || this.flows.pending(site) || readSignIn(look.snap.nodes).codeStep) return null;
+      const box = this.identifierField(look.snap, kind).field;
+      if (!box) return null;
+      const line = idRefusal(before, pageText(look.snap, { maxChars: 20_000 }));
+      if (line) return clip(this.secrets.scrub(line), 140);
+      if (box.invalid) return "";
+      if (Date.now() >= until || this.opts.signal?.aborted || this.page.closed) return null;
+      await sleep(SIGN_IN_POLL_MS);
+    }
+  }
+
+  /**
+   * What the person gave for `site` was refused by it: forgotten (never sent again), and how to say so to them, or null
+   * once it was asked again ID_ASKS times in this run.
+   */
+  private refusedAsk(site: string, what: string, line: string): string | null {
+    const n = (this.refusedIds.get(site) ?? 0) + 1;
+    this.refusedIds.set(site, n);
+    if (n > ID_ASKS) return null;
+    this.givenSignIn.delete(site);
+    return `${site} did not accept the ${what} you gave${line ? `: "${line.replace(/[.\s]+$/, "")}"` : ""}. Check it and give it again.`;
   }
 
   /**
@@ -9198,14 +9306,19 @@ export class Agent {
     // password because an older one had been rejected, then refused it again on another portal of the same domain).
     if (password && kept.some((n) => (this.secretTries.get(this.triesKey(host, n)) ?? 0) > 0)) {
       const text = this.lastSnapshot ? pageText(this.lastSnapshot).slice(0, 6_000) : "";
-      if (REJECTED_PASSWORD.test(text)) return `Refused: ${site} rejected this password, and typing a wrong password again can lock the account. Stop and report it (the saved login may be out of date).`;
+      if (REJECTED_PASSWORD.test(text)) return `Refused: ${site} rejected this password, and typing a wrong password again can lock the account. ${this.givenHere(site, names) ? GIVE_AGAIN : "Stop and report it (the saved login may be out of date)."}`;
     }
     const over = kept.filter((n) => (this.secretTries.get(this.triesKey(host, n)) ?? 0) >= 2);
-    if (over.length) return `Refused: ${over.map((n) => `{{${n}}}`).join(", ")} was already typed twice on ${site} in this run. Stop and report what the site says.`;
+    if (over.length) return `Refused: ${over.map((n) => `{{${n}}}`).join(", ")} was already typed twice on ${site} in this run. ${this.givenHere(site, over) ? GIVE_AGAIN : "Stop and report what the site says."}`;
     for (const n of kept) this.secretTries.set(this.triesKey(host, n), (this.secretTries.get(this.triesKey(host, n)) ?? 0) + 1);
     if (kept.some((n) => !this.secrets.isTotp(n))) this.typedLogins.add(site);
     if (password && !fresh && kept.some((n) => !this.secrets.isTotp(n))) this.typedPasswords.add(site);
     return null;
+  }
+
+  /** One of `names` is what the person gave for this site's sign-in in this run (theirs to correct). */
+  private givenHere(site: string, names: string[]): boolean {
+    return !!this.opts.onIntervention && (this.refusedIds.get(site) ?? 0) < ID_ASKS && !!this.givenSignIn.get(site)?.names.some((n) => names.includes(n));
   }
 
   /** The sign-in guard's key for a secret typed on a host: the exact login host, the name and its value's generation. */
@@ -9336,7 +9449,8 @@ export class Agent {
       else if (early) return early;
       // Their own words give the phone number or email to sign in with: typed by the harness, only the code asked.
       const fromWords = askWhy ? null : await this.signInFromWords(startRead, reason);
-      if (fromWords) return fromWords;
+      if (typeof fromWords === "string") askWhy = fromWords;
+      else if (fromWords) return fromWords;
     }
     // Not read: no auto-resume and no armed watch (the page must first be seen showing it), and never "none" below.
     const start = startRead.state === "known" ? startRead : null;
@@ -9449,7 +9563,10 @@ export class Agent {
       this.flows.answered(site, "identifier");
       // The harness types it, presses send once and asks for the code (the model never re-asks or re-sends).
       const by = await this.codeLoginByHarness(site, name, what, reason).catch(() => null);
-      if (by && "mismatch" in by) {
+      if (by && "notTaken" in by) {
+        const again = this.refusedAsk(site, what === "phone" ? "phone number" : out.username ? "username" : "email", by.notTaken);
+        if (again) return await this.askLogin(again);
+      } else if (by && "mismatch" in by) {
         // The page takes another kind (an email-only form given a phone number): the site's other sign-in is looked for
         // first, once; then asked once for the kind this page takes.
         const snap = this.lastSnapshot ?? before;
@@ -9577,7 +9694,24 @@ export class Agent {
     }
     const elsewhere = known ? await this.lookElsewhere(known.snap, seen, given, reason) : null;
     if (elsewhere) return elsewhere;
-    if (!given || given.told >= 2) return null;
+    if (!given) return null;
+    // What they gave was already sent and the site refused it (typed by the model, or in an earlier turn): asked again,
+    // with the site's words, never sent a second time.
+    if (known && given.way !== "provider") {
+      const host = safeHost(known.input.url || known.snap.url);
+      const sent = (n: string | undefined) => !!n && (this.secretTries.get(this.triesKey(host, n)) ?? 0) > 0;
+      const secret = given.way === "password" ? given.names[1] : undefined;
+      if (sent(secret)) {
+        const line = pageText(known.snap, { maxChars: 20_000 }).split("\n").map((l) => l.trim()).find((l) => l.length <= 200 && REJECTED_PASSWORD.test(l));
+        const again = line ? this.refusedAsk(site, "sign-in details", clip(this.secrets.scrub(line), 140)) : null;
+        if (again) return again;
+      } else if (given.way !== "password" && sent(given.names[0])) {
+        const line = await this.idRefused(site, given.way, null);
+        const again = line !== null ? this.refusedAsk(site, given.way === "phone" ? "phone number" : given.username ? "username" : "email", line) : null;
+        if (again) return again;
+      }
+    }
+    if (given.told >= 2) return null;
     // The first step of an email-or-username-first sign-in was given, and the page now asks for a password: the question
     // goes out at once, asking only for the password (the host knows the identifier), never the identifier again.
     // A code to the phone or email they gave comes before a password, when the page has a button for one.
@@ -9594,7 +9728,10 @@ export class Agent {
       if (pick.field || this.flows.pending(site)) {
         given.told++;
         const by = await this.codeLoginByHarness(site, given.names[0]!, given.way, reason).catch(() => null);
-        if (by && !("mismatch" in by)) return by;
+        if (by && "notTaken" in by) {
+          const again = this.refusedAsk(site, given.way === "phone" ? "phone number" : given.username ? "username" : "email", by.notTaken);
+          if (again) return again;
+        } else if (by && !("mismatch" in by)) return by;
       }
     }
     const has = (...w: SignInWay[]) => w.some((x) => seen.ways.includes(x));
@@ -9617,7 +9754,7 @@ export class Agent {
    * sign-in question; the harness types it and asks only for the code, once a site in a run. Null: their words give
    * none, the page takes another kind, or a login was already given for the site.
    */
-  private async signInFromWords(read: PageRead, reason: string): Promise<ToolOutcome | null> {
+  private async signInFromWords(read: PageRead, reason: string): Promise<ToolOutcome | string | null> {
     if (read.state !== "known") return null;
     const site = siteOf(safeHost(read.input.url || read.snap.url));
     if (!site || this.givenSignIn.has(site) || this.flows.wasAnswered(site, "words") || this.secrets.namesFor(safeHost(read.snap.url)).length) return null;
@@ -9634,6 +9771,7 @@ export class Agent {
     this.signingIn.set(site, { by: "person", typed: true });
     this.givenSignIn.set(site, { way: id.kind, names: [name], told: 1 });
     const by = await this.codeLoginByHarness(site, name, id.kind, reason).catch(() => null);
+    if (by && "notTaken" in by) return this.refusedAsk(site, id.kind === "phone" ? "phone number" : "email", by.notTaken);
     return by && !("mismatch" in by) ? by : null;
   }
 
@@ -11482,6 +11620,9 @@ function ok(content: string, summary: string): ToolOutcome {
 }
 /** A page's address, title and how much text and how many elements it has: two readings that differ are a page that changed. */
 const PAGE_STATE_JS = `(() => { const b = document.body; return location.href + "|" + document.title + "|" + (b ? b.innerText.length + ":" + b.getElementsByTagName("*").length : 0); })()`;
+
+/** What the model does when a site refused what the person gave: they are asked again. */
+const GIVE_AGAIN = 'Do not type it again: call ask_user with kind "login" on this page; the person is shown what the site said and can correct it.';
 
 /** What sites say when the password was wrong. */
 const REJECTED_PASSWORD =

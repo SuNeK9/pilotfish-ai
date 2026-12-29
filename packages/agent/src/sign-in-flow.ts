@@ -162,6 +162,25 @@ export const SEND_CODE_CONTROL =
 /** Whether a control's name says it sends or resends a sign-in code. */
 export const sendsCode = (name: string): boolean => SEND_CODE_CONTROL.test(name);
 
+/** A site's words that it does not take the phone number, email or username it was given. */
+const ID_REFUSED =
+  /\b(?:invalid|incorrect|wrong|unrecogni[sz]ed|unregistered)\b|\b(?:is|are|was|were|does|do|did|could|can)(?:n['’]?t| not) (?:a )?(?:valid|correct|right|registered|recogni[sz]ed?|found|exist|match|look (?:right|valid)|seem)\b|\bnot (?:a )?(?:valid|correct|registered|recogni[sz]ed|found|associated|linked)\b|\b(?:enter|provide|use) (?:a|an|your) (?:valid|correct)\b|\b(?:can['’]?t|cannot|can not|couldn['’]?t|could not|unable to) (?:find|locate|recogni[sz]e)\b|\bno (?:[\w-]+ )?(?:account|user) (?:found|exists?|with|for|matches)\b/i;
+/** Words about something else a sign-in page refuses (a code, a password, a check), or a fault of the site's own. */
+const NOT_THE_ID = /\b(?:went wrong|try (?:again )?later|otp|passcode|captcha|password|characters you see|(?<!country |calling |dial )code)\b/i;
+/**
+ * The page's line refusing the identifier just sent ("Invalid mobile number"), of the lines not there before it was
+ * typed; null when none does. `before` null: it is not known what the page said before (typed by the model).
+ */
+export function idRefusal(before: string | null, after: string): string | null {
+  const norm = (l: string) => l.replace(/\s+/g, " ").trim();
+  const had = new Set((before ?? "").split("\n").map(norm));
+  for (const raw of after.split("\n")) {
+    const l = norm(raw);
+    if (l && l.length <= 160 && !had.has(l) && ID_REFUSED.test(l) && !NOT_THE_ID.test(l)) return l;
+  }
+  return null;
+}
+
 const CODE_INSTEAD = /\b(?:use|with|via|using|by)\s+(?:\w+[- ]){0,3}(?:code|otp|passcode)\b/i;
 /**
  * A control on a page asking for a password that signs in with a one-time code instead ("Get an OTP on your phone",

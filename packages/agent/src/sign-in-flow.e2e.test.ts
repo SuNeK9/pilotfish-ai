@@ -112,6 +112,18 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
             site.signedIn = true;
             return go(url.searchParams.get("next") ?? "/home");
           }
+          // A box that refuses all but one value, with its own words (`say`), or only by marking the box (`mark`).
+          case "/strict":
+            if (body["who"] !== url.searchParams.get("ok")) return go(`/strict${url.search}${url.searchParams.has("bad") ? "" : "&bad=1"}`);
+            newCode();
+            return go("/verify");
+          case "/cc":
+            if (body["cc"] !== "+91" || body["mobile"] !== "9876543210") return go("/cc?bad=1");
+            newCode();
+            return go("/verify");
+          case "/spw":
+            site.signedIn = body["password"] === "hunter2";
+            return go(site.signedIn ? "/home" : "/spw?bad=1");
           case "/id":
             return go(`/pass${url.search}`);
           case "/idotp":
@@ -160,6 +172,16 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
         case "/id":
           // One box for the phone number, email or username; the next page wants a password (and, with no ?plain, offers a code).
           return html(page("Sign in", `<h1>Sign in</h1><form method="post" action="/id${url.search}"><label for="i">Enter mobile number or email</label><input id="i" name="who" type="text"><button>Continue</button></form>`));
+        case "/strict": {
+          const bad = url.searchParams.has("bad");
+          const say = url.searchParams.get("say");
+          return html(page("Sign in", `<h1>Sign in</h1><p>Need help? Enter a valid number or email to get a code.</p><form method="post" action="/strict${url.search.replace(/"/g, "")}">${bad && say ? `<p role="alert">${say}</p>` : ""}<label for="i">${url.searchParams.get("label")}</label><input id="i" name="who" type="${url.searchParams.get("type") ?? "text"}"${bad && !say ? ` aria-invalid="true"` : ""}><button>Continue</button></form>`));
+        }
+        case "/cc":
+          // Set to another country's code; the box takes the national number alone.
+          return html(page("Sign in", `<h1>Sign in</h1>${url.searchParams.has("bad") ? "<p>Invalid mobile number</p>" : ""}<form method="post" action="/cc"><select name="cc" aria-label="Country code"><option value="+91">India (+91)</option><option value="+1" selected>United States (+1)</option><option value="+44">United Kingdom (+44)</option></select><label for="m">Mobile number</label><input id="m" name="mobile" type="tel" maxlength="10"><button>Get OTP</button></form>`));
+        case "/spw":
+          return html(page("Sign in", `<h1>Sign in</h1>${url.searchParams.has("bad") ? "<p>Incorrect password. Try again.</p>" : ""}<form method="post" action="/spw"><label for="u">Email</label><input id="u" name="user" type="email" autocomplete="username"><label for="p">Password</label><input id="p" name="password" type="password"><button>Sign in</button></form>`));
         case "/pass":
           return html(page("Sign in", `<h1>Sign in</h1><form method="post" action="/pw"><label for="p">Password</label><input id="p" name="password" type="password"><button>Sign in</button></form><p><a href="/pw">Forgot password?</a></p>${url.searchParams.has("plain") ? "" : `<form method="post" action="/idotp"><button>Get an OTP on your phone</button></form>`}`));
         case "/ecode":
@@ -350,6 +372,72 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
       expect(r.success).toBe(true);
       await p.close();
     }, 120_000);
+
+  // 30 Dec, a real run: the site answered "Invalid mobile number", the same number was sent again, and the run gave up.
+  for (const c of [
+    { name: "a number, with the site's words", label: "Mobile number or email", say: "Invalid mobile number", bad: "9876500000", good: "+919876543210", kind: "phone number" },
+    { name: "an email the site does not know", label: "Email", type: "email", say: "We cannot find an account with that email address", bad: "adaa@example.com", good: "ada@example.com", kind: "email" },
+    { name: "a username", label: "Email, phone or username", say: "This user does not exist", bad: "adaa_l", good: "ada_l", kind: "username" },
+    { name: "a number, the box only marked", label: "Mobile number or email", say: "", bad: "9876500000", good: "+919876543210", kind: "phone number" },
+  ])
+    it(`what the site refuses is asked again, never sent twice: ${c.name}`, async () => {
+      reset();
+      const p = await browser.newPage();
+      await p.navigate(`${origin}/strict?${new URLSearchParams({ label: c.label, ok: c.good, ...(c.say ? { say: c.say } : {}), ...(c.type ? { type: c.type } : {}) })}`);
+      const asked: InterventionRequest[] = [];
+      const { client, seen } = scripted((_s, turn, all) => (/Welcome back, Ada/.test(all) ? done("signed in") : turn < 2 ? [{ name: "ask_user", input: { kind: "login", question: "Sign in to see the orders." } }] : done("not signed in", false)));
+      const r = await agentFor(p, client, {
+        onIntervention: async (req: InterventionRequest) => {
+          asked.push(req);
+          if (req.category !== "login") return { status: "code" as const, code: site.code };
+          const identifier = asked.length === 1 ? c.bad : c.good;
+          return { status: "code_login" as const, identifier, channel: /@/.test(identifier) ? ("email" as const) : ("sms" as const), firstStep: true as const, ...(c.kind === "username" ? { username: true as const } : {}) };
+        },
+      }).run("show my past orders");
+      expect(asked.map((a) => a.category === "login")).toEqual([true, true, false]);
+      expect(asked[1]!.message).toContain(`did not accept the ${c.kind} you gave`);
+      if (c.say) expect(asked[1]!.message).toContain(c.say);
+      expect(posts.filter((x) => x.path === "/strict").map((x) => x.body["who"])).toEqual([c.bad, c.good]);
+      expect(seen.join("\n")).not.toContain(c.bad);
+      expect(r.success).toBe(true);
+      await p.close();
+    }, 120_000);
+
+  it("a page set to another country's code: the number's own is picked in its list, and only the national number typed", async () => {
+    reset();
+    const p = await browser.newPage();
+    await p.navigate(`${origin}/cc`);
+    const asked: InterventionRequest[] = [];
+    const { client } = scripted((_s, turn, all) => (/Welcome back, Ada/.test(all) ? done("signed in") : turn < 2 ? [{ name: "ask_user", input: { kind: "login", question: "Sign in to see the orders." } }] : done("not signed in", false)));
+    const r = await agentFor(p, client, person(asked, { identifier: "+919876543210", channel: "sms" })).run("show my past orders");
+    expect(posts.filter((x) => x.path === "/cc").map((x) => x.body)).toEqual([{ cc: "+91", mobile: "9876543210" }]);
+    expect(asked.length).toBe(2);
+    expect(r.success).toBe(true);
+    await p.close();
+  }, 120_000);
+
+  it("a wrong password the person gave: they are asked again with the site's words, and the second one signs in", async () => {
+    reset();
+    const p = await browser.newPage();
+    await p.navigate(`${origin}/spw`);
+    const asked: InterventionRequest[] = [];
+    const { client } = scripted((s, turn, all) => {
+      if (/Welcome back, Ada/.test(all)) return done("signed in");
+      if (turn > 5) return done("not signed in", false);
+      const names = [...all.matchAll(/\{\{([^}]*password[^}]*)\}\}/g)].map((m) => m[1]!);
+      const typed = posts.filter((x) => x.path === "/spw").length;
+      if (!names.length || (typed === 1 && asked.length === 1)) return [{ name: "ask_user", input: { kind: "login", question: "Sign in to see the orders." } }];
+      return [{ name: "type", input: { ref: lastRef(all, /type="password"/), text: `{{${names.pop()}}}`, submit: true } }];
+    });
+    const r = await agentFor(p, client, {
+      onIntervention: async (req: InterventionRequest) => (asked.push(req), { status: "credentials" as const, username: "ada@example.com", password: asked.length === 1 ? "hunter1" : "hunter2" }),
+    }).run("show my past orders");
+    expect(asked.length).toBe(2);
+    expect(asked[1]!.message).toMatch(/did not accept the sign-in details you gave: "Incorrect password/);
+    expect(posts.filter((x) => x.path === "/spw").map((x) => x.body["password"])).toEqual(["hunter1", "hunter2"]);
+    expect(r.success).toBe(true);
+    await p.close();
+  }, 120_000);
 
   it("a passkey page with another way: the harness takes the site's other route, and the person is asked on the form there", async () => {
     reset();

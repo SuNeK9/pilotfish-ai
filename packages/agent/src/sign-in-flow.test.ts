@@ -5,6 +5,7 @@ import {
   CODE_PENDING_MS,
   fieldTakes,
   identifierFits,
+  idRefusal,
   identifierKindOf,
   identifierMismatch,
   OTHER_WAYS,
@@ -19,6 +20,33 @@ import {
 } from "./sign-in-flow.js";
 
 const input = (attrs: Record<string, string>, name = "") => ({ tag: "input", attrs, name });
+
+describe("a site's words that it did not take the number, email or username", () => {
+  it("reads the line that is new after it was sent, whatever the kind", () => {
+    const form = "Sign in\nMobile number or email\nContinue\nNew here? Create an account";
+    for (const line of [
+      "Invalid mobile number",
+      "Incorrect phone number. Please correct it and try again.",
+      "Please enter a valid email address",
+      "We cannot find an account with that email address",
+      "No account found with this username",
+      "Sorry, we don't recognise this username. This user does not exist.",
+      "This number is not registered with us",
+      "That email isn't valid",
+      "Couldn’t find your account",
+      "The country code is incorrect",
+    ])
+      expect(idRefusal(form, `${form}\n${line}`), line).toBe(line);
+  });
+
+  it("is no refusal of the number: words there before, a code's, a password's or a check's error, a plain page", () => {
+    const hint = "Sign in\nPlease enter a valid mobile number to get offers\nContinue";
+    expect(idRefusal(hint, hint)).toBeNull();
+    for (const line of ["Incorrect password", "Invalid code. Try again", "The OTP is not valid", "Wrong captcha", "Enter your password", "Welcome back", "Something went wrong", "This is not valid right now, try again later", "Your account is linked", "We sent a text to your number"]) expect(idRefusal("Sign in", `Sign in\n${line}`), line).toBeNull();
+    // Not known what was there before: the words alone decide.
+    expect(idRefusal(null, "Sign in\nInvalid mobile number")).toBe("Invalid mobile number");
+  });
+});
 
 describe("what a sign-in field takes", () => {
   it("reads the browser's own type, keyboard and autofill first, then the field's words and pattern", () => {

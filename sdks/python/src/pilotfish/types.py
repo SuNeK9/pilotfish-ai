@@ -149,6 +149,8 @@ class Question(TypedDict, total=False):
     fields: List[Dict[str, Any]]
     #: A sign-in (category ``login``): the ways its page offers.
     signIn: SignInAsk
+    #: The country a phone number field starts on ("in"): the one the run browses from.
+    phoneCountry: str
     askedAt: int
     expiresAt: int
 

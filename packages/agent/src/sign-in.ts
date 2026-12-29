@@ -442,6 +442,9 @@ export function signInFields(intro: string, labels: readonly string[], onAuthPag
  * A number given with its "+" and country code, for a field that takes digits only or the national number and shows
  * no country code: the country code is left out (24 Nov: a shopping site's tel-national, inputmode=numeric field with
  * no code beside it got "91" and the 10 digits; the site sent the code to another number).
+ *
+ * A page set to another country's code: the number goes in whole, with its "+" and its own code (30 Dec: its digits
+ * after the wrong code are another person's number, or none); `phoneCodeClash` says when the field cannot take that.
  */
 export function fitPhone(value: string, f: { maxLength?: number; numeric?: boolean; dialCode?: string; national?: boolean }): string {
   const t = value.trim();
@@ -450,6 +453,7 @@ export function fitPhone(value: string, f: { maxLength?: number; numeric?: boole
   const dial = f.dialCode?.replace(/\D/g, "") ?? "";
   // The country code the page already shows is not typed again (given with its "+", or as a longer number led by it).
   if (dial && digits.startsWith(dial) && (plus || digits.length - dial.length >= 7)) digits = digits.slice(dial.length);
+  else if (dial && plus && callingCode(digits)) return `+${digits}`;
   else if (!dial && plus && (f.numeric || f.national)) {
     const cc = callingCode(digits);
     if (cc && digits.length - cc.length >= 6) digits = digits.slice(cc.length);
@@ -480,6 +484,19 @@ const CALLING_CODES = new Set(
 export function callingCode(digits: string): string {
   for (const n of [1, 2, 3]) if (CALLING_CODES.has(digits.slice(0, n))) return digits.slice(0, n);
   return "";
+}
+
+/**
+ * The page shows another country's code beside its phone field than the number's own, and the field cannot take the
+ * number whole (digits only, or too short for it): the number's own code ("+91"), to be picked there first; else null.
+ */
+export function phoneCodeClash(value: string, f: { maxLength?: number; digitsOnly?: boolean; dialCode?: string }): string | null {
+  const t = value.trim();
+  const dial = f.dialCode?.replace(/\D/g, "") ?? "";
+  const digits = t.replace(/\D/g, "");
+  if (!dial || !t.startsWith("+") || digits.startsWith(dial)) return null;
+  const own = callingCode(digits);
+  return own && (f.digitsOnly || (!!f.maxLength && f.maxLength > 0 && digits.length + 1 > f.maxLength)) ? `+${own}` : null;
 }
 
 /** The country code a page shows by a phone field ("+91", "IN +91", "(+1)"), from the texts around it, or undefined. */

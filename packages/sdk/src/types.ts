@@ -180,6 +180,8 @@ export interface Question {
   fields?: Array<{ label: string; options?: string[] }>;
   /** A sign-in (category `login`): the ways its page offers. Read it with `signInOf`, which checks it. */
   signIn?: SignInAsk;
+  /** The country a phone number field starts on ("in"): the one the run browses from. */
+  phoneCountry?: string;
   askedAt?: number;
   expiresAt?: number;
   [key: string]: unknown;

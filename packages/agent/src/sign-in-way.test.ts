@@ -419,7 +419,7 @@ describe("a phone number fitted to its field", () => {
     expect(fitPhone("+91 98765 43210", {})).toBe("+91 98765 43210");
     expect(fitPhone("7875710083", { maxLength: 15 })).toBe("7875710083");
     // A shown code that is not the number's own is not cut from it.
-    expect(fitPhone("+44 7700 900123", { dialCode: "+91" })).toBe("447700900123");
+    expect(fitPhone("+44 7700 900123", { dialCode: "+91" })).toBe("+447700900123");
     // Given with "+" and its country code, for a digits-only or national field that shows no code: the national number
     // (24 Nov: a tel-national, inputmode=numeric field with no code beside it got "91" and the 10 digits).
     expect(fitPhone("+919876543210", { numeric: true })).toBe("9876543210");
@@ -471,5 +471,17 @@ describe("a sign-in's identifier given in words (1 Dec)", () => {
     expect(signInIdentifierIn("text the code to my phone 4155550134, not ada@example.com")).toEqual({ identifier: "4155550134", channel: "sms" });
     expect(signInIdentifierIn("text the code to 4155550134, my email is ada@example.com")).toBeNull();
     expect(signInIdentifierIn("4155550134 ada@example.com")).toBeNull();
+  });
+});
+
+describe("a page set to another country than the number's", () => {
+  it("names the number's own code only when the field cannot take the number whole", async () => {
+    const { phoneCodeClash } = await import("./sign-in.js");
+    expect(phoneCodeClash("+91 98765 43210", { dialCode: "+1", maxLength: 10 })).toBe("+91");
+    expect(phoneCodeClash("+91 98765 43210", { dialCode: "+1", digitsOnly: true })).toBe("+91");
+    expect(phoneCodeClash("+91 98765 43210", { dialCode: "+1" })).toBeNull();
+    expect(phoneCodeClash("+91 98765 43210", { dialCode: "+91", maxLength: 10 })).toBeNull();
+    expect(phoneCodeClash("+91 98765 43210", { maxLength: 10 })).toBeNull();
+    expect(phoneCodeClash("98765 43210", { dialCode: "+1", maxLength: 10 })).toBeNull();
   });
 });
