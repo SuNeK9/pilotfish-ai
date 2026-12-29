@@ -67,7 +67,7 @@ for (const m of PROVIDER_MARKERS) if (m.test(result.outputFiles[0].text)) throw 
 
 // The user docs match the hosted endpoint's tools and the relay's settings.
 const readme = readText(join(pkgDir, "README.npm.md"));
-// The public mirror has no packages/server: there the maintainers' repository has checked the tools before the sync.
+// The hosted server is not in this repository: where it is (the maintainers' own), its tools are checked against the docs.
 if (existsSync(join(root, "packages", "server"))) {
   const hosted = readFileSync(join(root, "packages", "server", "src", "mcp-hosted.ts"), "utf8");
   const hostedTools = new Set([...hosted.matchAll(/registerTool\(\s*"([a-z_]+)"/g)].map((m) => m[1]));

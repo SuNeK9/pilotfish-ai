@@ -69,8 +69,7 @@ export const json = (o) => `${JSON.stringify(o, null, 2)}\n`;
 export { copyFileSync };
 
 /**
- * The public source repository of both packages (docs/PUBLISHING.md, "Public mirror"): their code, issues and releases. The
- * mirror export writes the repository it exports to here.
+ * The source repository of every package: its code, issues and releases (docs/PUBLISHING.md).
  */
 export const SOURCE_REPO = "https://github.com/gAI-ventures/pilotfish-ai";
 
@@ -118,5 +117,5 @@ export const serverLinks = (subfolder) => ({
   ],
 });
 
-/** Names that must never ship. The maintainers' repository checks them before every sync, so none are listed here. */
+/** Patterns that must never ship in a package: add one to have every package check refuse it. */
 export const PROVIDER_MARKERS = [];

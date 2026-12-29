@@ -11,7 +11,7 @@
 // scripts/mcp-release.mjs runs it on every push that can change the package (docs/PUBLISHING.md).
 //
 // The build fails unless:
-// - no hosted module is reached at all: nothing under packages/*/src/hosted/ (the hosted service's browser build and
+// - no hosted module is reached at all: nothing in a hosted package (packages/hosted-*) or under packages/*/src/hosted/ (the hosted service's browser build and
 //   settings, proxy routing, CAPTCHA handling, profiles, model providers), which the core never imports (the hosted server plugs it in
 //   through hooks at startup), whatever bundle.json says;
 // - every module of another workspace package that reaches the bundle is classified in bundle.json: under ships (may
@@ -45,8 +45,8 @@ const STUBBED = Object.fromEntries(Object.entries(manifest.stubbed).map(([src, s
 const SHIPS = new Set(manifest.ships);
 /** A path relative to packages/, with forward slashes; null outside it. */
 const relOf = (abs) => (abs.startsWith(packagesDir) ? abs.slice(packagesDir.length + 1).replaceAll("\\", "/") : null);
-/** Hosted-only code: a workspace package's hosted/ folder (packages/<name>/src/hosted/, built to dist/hosted/). */
-const isHosted = (rel) => /^[^/]+\/dist\/hosted\//.test(rel ?? "");
+/** Hosted-only code: a hosted package (packages/hosted-<name>), or a hosted/ folder of any package (built to dist/hosted/). */
+const isHosted = (rel) => /^(hosted-[^/]+\/dist\/|[^/]+\/dist\/hosted\/)/.test(rel ?? "");
 /** Every hosted module the bundler resolved, with the module that imported it. */
 const hostedReached = [];
 
@@ -134,7 +134,7 @@ const result = await esbuild.build({
 if (hostedReached.length) {
   throw new Error(
     `Hosted-only code reached the open MCP's bundle: ${hostedReached.map(({ rel, from }) => `${toSrc(rel)}${from ? ` (imported by ${toSrc(from)})` : ""}`).join(", ")}. ` +
-      `The core never imports packages/*/src/hosted/: plug hosted code in through a hook (setLaunchExtension, registerModelProvider; docs/PUBLISHING.md).`,
+      `The core never imports hosted code (packages/hosted-*): plug hosted code in through a hook (setLaunchExtension, registerModelProvider; docs/PUBLISHING.md).`,
   );
 }
 const output = Object.values(result.metafile.outputs)[0];
@@ -167,7 +167,7 @@ for (const m of PROVIDER_MARKERS) {
 }
 const literalsOf = (src) => new Set([...src.matchAll(/(["'`])([A-Za-z0-9 _.,:;/()=+-]{12,})\1/g)].map((m) => m[2]));
 const ownText = shipped.map(([file]) => readFileSync(resolve(root, file), "utf8")).join("\n");
-/** Every built hosted module (packages/<name>/dist/hosted/**.js), relative to packages/. */
+/** Every built hosted module (packages/hosted-<name>/dist/**.js, packages/<name>/dist/hosted/**.js), relative to packages/. */
 const hostedBuilt = (dir = packagesDir, rel = "") =>
   readdirSync(dir).flatMap((name) => {
     const abs = join(dir, name);
