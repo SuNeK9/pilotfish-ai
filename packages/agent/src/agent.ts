@@ -5002,6 +5002,36 @@ export class Agent {
     return other ? { other } : {};
   }
 
+  /**
+   * The note that sends the model to the site's other sign-in, once a site in a run, or null. Nobody is asked yet: the
+   * page takes only a kind of login the person has not got (an email-only form, a phone number saved or given) and has
+   * no control that switches it, while many sites have a second sign-in opened by the "Login" button of their own pages.
+   * 29 Dec, a real run: a sign-in address the model guessed took only an email, the site's own button opened a phone
+   * form, and the person was asked three times for something they could not give.
+   */
+  private otherSignIn(snap: Snapshot, seen: ReturnType<typeof readSignIn>, given: GivenSignIn | undefined): string | null {
+    const host = safeHost(snap.url);
+    const site = siteOf(host);
+    if (!site || given?.way === "provider" || this.flows.pending(site) || this.flows.wasAnswered(site, "other_sign_in")) return null;
+    if (seen.codeStep || this.providerLoginFor(site, seen)) return null;
+    // Every login held for this site is of one kind, and the page's only identifier fields take the other.
+    const held = this.secrets.identifiersFor(host);
+    const kinds = new Set(held.map((h) => h.kind));
+    const kind = kinds.size === 1 ? held[0]!.kind : null;
+    if (!kind) return null;
+    const pick = this.identifierField(snap, kind);
+    if (pick.field || !pick.other || this.wayControlOn(snap, kind)) return null;
+    this.flows.answered(site, "other_sign_in");
+    this.note("ask_user");
+    const have = kind === "phone" ? "phone number" : "email address";
+    return (
+      `Not asked yet: this sign-in page takes only ${takesWords(pick.other)}, and the login held for ${host} is ${takesWords(kind)} ({{${held[0]!.name}}}). ` +
+      `A site can have more than one sign-in, and this page may not be the one its own buttons open. Look for the other one first: go to ${site}'s own pages (its home page, then a page of what it offers, such as a listing or a product), ` +
+      `and press the "Login" or "Sign in" control you see there, usually at the top right or in the menu; do not guess an address. If its form takes a ${have}, sign in there. ` +
+      `If two or three pages show no other sign-in, call ask_user with kind "login" again and the person is asked.`
+    );
+  }
+
   /** The page's own control that switches its sign-in to a phone number or an email ("Use phone number", "Login with OTP"). */
   private wayControlOn(snap: Snapshot, kind: IdentifierKind): { ref: string; name: string } | null {
     for (const n of snap.nodes) {
@@ -9192,7 +9222,11 @@ export class Agent {
       // The harness types it, presses send once and asks for the code (the model never re-asks or re-sends).
       const by = await this.codeLoginByHarness(site, name, what, reason).catch(() => null);
       if (by && "mismatch" in by) {
-        // The page takes another kind (an email-only form given a phone number): asked once for the one it takes.
+        // The page takes another kind (an email-only form given a phone number): the site's other sign-in is looked for
+        // first, once; then asked once for the kind this page takes.
+        const snap = this.lastSnapshot ?? before;
+        const elsewhere = this.otherSignIn(snap, readSignIn(snap.nodes), this.givenSignIn.get(site));
+        if (elsewhere) return await this.withEvidence(async () => undefined, "ask_user: login (another sign-in to look for)", () => elsewhere, { settle: false });
         if (!this.flows.wasAnswered(site, "mismatch")) {
           this.flows.answered(site, "mismatch");
           this.givenSignIn.delete(site);
@@ -9313,6 +9347,8 @@ export class Agent {
       // A code box the classifier does not take for a code prompt (in a frame of a dialog): asked as a code all the same.
       if (codeShown) return await this.askCodePlain(question);
     }
+    const elsewhere = known ? this.otherSignIn(known.snap, seen, given) : null;
+    if (elsewhere) return await this.withEvidence(async () => undefined, "ask_user: login (another sign-in to look for)", () => elsewhere, { settle: false });
     if (!given || given.told >= 2) return null;
     // The first step of an email-or-username-first sign-in was given, and the page now asks for a password: the question
     // goes out at once, asking only for the password (the host knows the identifier), never the identifier again.

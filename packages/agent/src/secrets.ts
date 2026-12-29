@@ -9,6 +9,7 @@
 // (the agent fills it, the model sees only its placeholder).
 
 import { createHmac } from "node:crypto";
+import { identifierKindOf, type IdentifierKind } from "./sign-in-flow.js";
 
 export interface SecretSpec {
   /** The value. Optional when `totp` is set. */
@@ -355,6 +356,16 @@ export class SecretBroker {
   namesFor(host: string): string[] {
     this.expire();
     return [...this.secrets].filter(([, spec]) => !spec.totp && spec.expiresAt === undefined && this.hostAllowed(spec, host)).map(([name]) => name);
+  }
+
+  /**
+   * The identifiers held for `host` (a saved or given username, phone or email; never a password) with what each is: a
+   * phone number, an email address, or null (a username). Only the kind leaves the broker, never the value.
+   */
+  identifiersFor(host: string): Array<{ name: string; kind: IdentifierKind | null }> {
+    return this.namesFor(host)
+      .filter((name) => /(?:^|[._])(?:username|phone|email)$/i.test(name))
+      .map((name) => ({ name, kind: identifierKindOf(this.secrets.get(name)?.value ?? "") }));
   }
 
   /** The TOTP-backed secret usable on `host`, if any (for filling a 2FA field without asking). */
