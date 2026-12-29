@@ -8,7 +8,8 @@ name: Publish
 #
 # On every push to main, for each package: build and test; scripts/mcp-release.mjs picks the next version and builds
 # the package with its checks; the tarball is installed in an empty project and tested; then it is published to npm
-# (trusted publishing, with provenance) and listed in the MCP Registry, but only when what the package ships changed.
+# (trusted publishing, with provenance) and listed in the MCP Registry, but only when a release was asked for: the
+# version in packages/<name>/release.json is above npm's, and CHANGELOG.md has its section. Any other merge is a dry run.
 # No stored tokens: npm and the registry's GitHub login use this run's OIDC token.
 #
 # Publishing also needs the repository variable PUBLISH_ENABLED=true (Settings → Secrets and variables → Actions →
@@ -52,8 +53,8 @@ jobs:
       PILOTFISH_ADBLOCK_OFFLINE: "1"
       PUBLISH: ${{ vars.PUBLISH_ENABLED == 'true' && (github.event_name == 'push' || inputs.publish == true) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           # npm 11.5.1 or later for trusted publishing. No dependency cache in a release build.
           node-version: 24
@@ -119,7 +120,8 @@ jobs:
         run: |
           gh release view "$TAG" > /dev/null 2>&1 && exit 0
           notes="Published to npm as [\`$NAME@$VERSION\`](https://www.npmjs.com/package/$NAME/v/$VERSION), with provenance."
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "$NAME $VERSION" --notes "$notes" --latest="$LATEST"
+          changes=$(awk -v h="## $NAME $VERSION" '$0 == h { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md)
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$NAME $VERSION" --notes "$changes"$'\n\n'"$notes" --latest="$LATEST"
       - name: List in the MCP Registry
         if: env.PUBLISH == 'true' && steps.release.outputs.on_npm == 'true' && matrix.package != 'sdk'
         run: |

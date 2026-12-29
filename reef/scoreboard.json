@@ -1,0 +1,22 @@
+{
+  "below-the-fold": {
+    "calls": 3,
+    "chars": 1007
+  },
+  "div-button": {
+    "calls": 3,
+    "chars": 620
+  },
+  "frame-form": {
+    "calls": 5,
+    "chars": 1225
+  },
+  "late-rerender": {
+    "calls": 3,
+    "chars": 865
+  },
+  "shadow-checkout": {
+    "calls": 3,
+    "chars": 675
+  }
+}

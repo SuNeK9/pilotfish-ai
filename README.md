@@ -186,6 +186,7 @@ Node 22 or later.
 npm ci
 npm run build
 npm test                                                         # unit tests
+npm run reef                                                     # the reef's pages in a real Chrome
 PILOTFISH_E2E=1 npx vitest run packages/mcp --testTimeout 120000 # the MCP against a real Chrome
 PILOTFISH_E2E=1 npx vitest run packages/sdk --testTimeout 120000 # the TypeScript SDK's local client against a real Chrome
 npm run package                                                  # the npm packages, in packages/*/npm-package
@@ -196,8 +197,12 @@ The browser tests use Google Chrome when it is installed; set `PILOTFISH_CHROME`
 
 ## Contributing
 
-This repository is a mirror: it is published from pilotfish's own repository, and every sync replaces its whole tree.
-Pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.md).
+pilotfish is developed here, and pull requests are welcome.
+
+- **[Break the fish](reef/README.md):** send a web page pilotfish cannot get through. It becomes a permanent test with your name on it.
+- **[Token scoreboard](docs/SCOREBOARD.md):** what each test page costs an agent, checked on every pull request.
+- Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [how it works](docs/ARCHITECTURE.md). See also the [roadmap](ROADMAP.md),
+  [governance](GOVERNANCE.md) and [code of conduct](CODE_OF_CONDUCT.md). Security issues: [SECURITY.md](SECURITY.md).
 
 ## Acceptable use
 
