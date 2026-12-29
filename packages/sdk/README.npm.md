@@ -223,10 +223,14 @@ try {
 ```
 
 `browsers`: `create`, `get`, `list`, `iterate`, `connect`, `end`, `log`, `usage` and `waitUntilRunning`. `create` takes `ip`
-(as on a task), `country`, `profile` (a saved login), `startUrl`, `viewport`, `keepAlive`, `maxMinutes` (60; up to
+(as on a task), `country`, `profile` (a saved login), `startUrl`, `ipTries`, `viewport`, `keepAlive`, `maxMinutes` (60; up to
 360), `solveCaptchas`, `blockAds`, `record` and `metadata` (your own labels, which `list({ metadata })` finds). Treat
 `connectUrl` as a password. It is only in the answers of `create` and `connect`, and `connect` makes a new one: the old
 one stops working. In Puppeteer pass `defaultViewport: null`.
+
+With `startUrl` and a `country`, the page is opened before you get the browser, and while the site refuses the IP the
+browser takes a new one there, up to `ipTries` in all (5; 1 keeps the first). `startPage` says how many it took, and whether
+the page opened.
 
 `log(id)` says why a run went wrong: the pages it was on and how each answered, the requests that failed, and tabs that
 crashed.

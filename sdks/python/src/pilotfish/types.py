@@ -301,7 +301,11 @@ class BrowserRequest(TypedDict, total=False):
     projectId: str
     #: Width 320 to 2560, height 240 to 1600.
     viewport: Viewport
+    #: The page to open first. On a shared IP in a country it is loaded before the browser is yours: see ``ipTries``.
     startUrl: str
+    #: How many shared IPs ``startUrl`` may be tried on, 1 to 5 (default 5): while the site refuses the IP, the
+    #: browser takes a new one in the same country. 1 keeps the first. A session signed in with ``profile`` keeps its IP.
+    ipTries: int
     #: Stay open with no client connected (up to 10 min at a time). Otherwise it ends 60 s after the last client leaves.
     keepAlive: bool
     #: 1 to 360, counted from when it was asked for. Default 60.
@@ -315,6 +319,15 @@ class BrowserRequest(TypedDict, total=False):
 
 #: Billed only while "running". "failed": it never opened, and nothing was charged.
 BrowserStatus = Literal["starting", "running", "ended", "failed"]
+
+
+class BrowserStartPage(TypedDict, total=False):
+    """How ``startUrl`` went on a shared IP (``ipTries``)."""
+
+    opened: bool
+    ipsTried: int
+    #: When every IP tried was refused: "check", "blocked" or "failed" (nothing loaded).
+    reason: str
 
 
 class BrowserIp(TypedDict, total=False):
@@ -366,6 +379,7 @@ class ManagedBrowser(TypedDict, total=False):
     blockAds: bool
     record: bool
     startUrl: str
+    startPage: BrowserStartPage
     profile: str
     metadata: Dict[str, str]
     projectId: str

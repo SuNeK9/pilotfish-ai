@@ -411,8 +411,13 @@ export interface BrowserRequest {
   projectId?: string;
   /** Width 320 to 2560, height 240 to 1600. */
   viewport?: { width: number; height: number };
-  /** The page to open first (http or https). */
+  /** The page to open first (http or https). On a shared IP in a country it is loaded before the browser is yours: see `ipTries`. */
   startUrl?: string;
+  /**
+   * How many shared IPs `startUrl` may be tried on, 1 to 5 (default 5): while the site refuses the IP, the browser
+   * takes a new one in the same country. 1 keeps the first. A session signed in with `profile` always keeps its IP.
+   */
+  ipTries?: number;
   /** Stay open with no client connected (up to 10 min at a time). Default false: it ends 60 s after the last client leaves. */
   keepAlive?: boolean;
   /** End it after this long, 1 to 360, counted from when it was asked for. Default 60. */
@@ -504,6 +509,8 @@ export interface ManagedBrowser {
   blockAds: boolean;
   record: boolean;
   startUrl?: string;
+  /** How `startUrl` went on a shared IP (`ipTries`): `reason` is there when every IP tried was refused. */
+  startPage?: { opened: boolean; ipsTried: number; reason?: "check" | "blocked" | "failed" | (string & {}) };
   profile?: string;
   metadata: Record<string, string>;
   projectId: string;
