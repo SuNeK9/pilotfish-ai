@@ -81,11 +81,17 @@ import {
   type SolveChallenge,
 } from "./interventions.js";
 import { asksForCode, asksSignInNumber, dialCodeIn, fitPhone, isAuthPath, looksLikePhone, providerSite, readSignIn, SIGN_IN_WAY_USED_UP, signInHasForm, signInHowWords, signInPreference, signInUnclear, signsInThemselves, namesProvider, type SignInSeen, type SignInWay } from "./sign-in.js";
-import { chooseSignInMethod, CODE_EXPIRED, fieldTakes, IDENTIFIER_PLACEHOLDER, identifierFits, identifierMismatch, NEXT_CONTROL, NOT_NEXT, OTHER_WAYS, SECRET_NAME, sendsCode, SignInFlows, takesWords, unresolvedPlaceholders, wayControl, wordsIdentifier, type FieldTakes, type IdentifierKind } from "./sign-in-flow.js";
+import { chooseSignInMethod, CODE_EXPIRED, fieldTakes, IDENTIFIER_PLACEHOLDER, identifierFits, identifierMismatch, NEXT_CONTROL, NOT_NEXT, greetsSomeone, onePageOfEachKind, OTHER_WAYS, SECRET_NAME, sendsCode, SignInFlows, takesWords, unresolvedPlaceholders, wayControl, wordsIdentifier, type FieldTakes, type IdentifierKind } from "./sign-in-flow.js";
 import { failureLines, isRetryLabel, RepeatFailures, repeatFailureNudge } from "./repeat-failure.js";
 import type { ElementHandle, InterruptInput, Interruption } from "@pilotfish/perception";
 
 export type { ChallengeSource } from "./challenges.js";
+
+/** Looking for a site's other sign-in (`walkToSignIn`): pages opened at most, the time for it, and the time a page gets to finish loading. */
+const WALK_PAGES = 8;
+const WALK_MS = 75_000;
+const SIGNED_IN_DRAW_MS = 12_000;
+const LINKS_IN_VIEW_JS = `[...document.links].filter((a) => { const r = a.getBoundingClientRect(); return r.width > 1 && r.height > 1; }).slice(0, 400).map((a) => a.href)`;
 
 /** Steps a run gets back for questions the person answered (sign-in, code, payment): their time, not its work. */
 export const PERSON_STEPS_BACK = 8;
@@ -5003,13 +5009,14 @@ export class Agent {
   }
 
   /**
-   * The note that sends the model to the site's other sign-in, once a site in a run, or null. Nobody is asked yet: the
-   * page takes only a kind of login the person has not got (an email-only form, a phone number saved or given) and has
-   * no control that switches it, while many sites have a second sign-in opened by the "Login" button of their own pages.
-   * 29 Dec, a real run: a sign-in address the model guessed took only an email, the site's own button opened a phone
-   * form, and the person was asked three times for something they could not give.
+   * The page takes only a kind of login the person has not got (an email-only form, a phone number saved or given), with
+   * no control that switches it: the site's other sign-in is looked for before anyone is asked, once a site in a run.
+   * Many sites have a second one, opened by the "Login" button of their own pages. The harness walks to it itself
+   * (`walkToSignIn`); finding none it says so and the model looks where it cannot (a menu, a search). 29 Dec, a real
+   * run: a guessed login address took only an email, the button two pages below the home page opened a phone form, and
+   * the person was asked three times for something they could not give; told only to look, the model tried one page.
    */
-  private otherSignIn(snap: Snapshot, seen: ReturnType<typeof readSignIn>, given: GivenSignIn | undefined): string | null {
+  private async lookElsewhere(snap: Snapshot, seen: ReturnType<typeof readSignIn>, given: GivenSignIn | undefined, reason: string): Promise<ToolOutcome | null> {
     const host = safeHost(snap.url);
     const site = siteOf(host);
     if (!site || given?.way === "provider" || this.flows.pending(site) || this.flows.wasAnswered(site, "other_sign_in")) return null;
@@ -5023,13 +5030,79 @@ export class Agent {
     if (pick.field || !pick.other || this.wayControlOn(snap, kind)) return null;
     this.flows.answered(site, "other_sign_in");
     this.note("ask_user");
-    const have = kind === "phone" ? "phone number" : "email address";
-    return (
-      `Not asked yet: this sign-in page takes only ${takesWords(pick.other)}, and the login held for ${host} is ${takesWords(kind)} ({{${held[0]!.name}}}). ` +
-      `A site can have more than one sign-in, and this page may not be the one its own buttons open. Look for the other one first: go to ${site}'s own pages (its home page, then a page of what it offers, such as a listing or a product), ` +
-      `and press the "Login" or "Sign in" control you see there, usually at the top right or in the menu; do not guess an address. If its form takes a ${have}, sign in there. ` +
-      `If two or three pages show no other sign-in, call ask_user with kind "login" again and the person is asked.`
-    );
+    const why = `Not asked yet: this sign-in page takes only ${takesWords(pick.other)}, and the login held for ${host} is ${takesWords(kind)} ({{${held[0]!.name}}}). `;
+    const walk = await this.walkToSignIn(snap, kind).catch(() => ({ looked: [] as string[] }));
+    // None found: back to the page that asked, where the person's answer goes.
+    if (!("control" in walk) && this.page.url !== snap.url) await this.harnessStep("navigate", { url: snap.url }, this.lastSnapshot ?? snap);
+    // The site's own button opens this very page: there is no other sign-in, so the person is asked here and now.
+    if ("same" in walk) return await this.askLogin(reason);
+    if ("control" in walk && walk.form && given && (given.way === "phone" || given.way === "email")) return await this.askLogin(reason);
+    const what =
+      "control" in walk
+        ? walk.form
+          ? `The harness opened ${site}'s other sign-in ("${walk.control}" on ${walk.on}), whose form takes ${takesWords(kind)}: type {{${held[0]!.name}}} there and send it. Do not go back to ${snap.url}.`
+          : `${walk.on} looks signed in already (${walk.control}): look whether it shows the person's account. If it does, the sign-in is done; if not, call ask_user with kind "login" again.`
+        : `A site can have more than one sign-in, and this page may not be the one its own buttons open. ${walk.looked.length ? `The harness looked for a "Login" or "Sign in" control on ${walk.looked.join(", ")} and saw none; it may be in a menu there, or on a page of what ${site} offers (a listing, a product).` : `Look on ${site}'s own pages: its home page, its menu, a page of what it offers (a listing, a product).`} ` +
+          `If you find it and its form takes ${takesWords(kind)}, sign in there; do not guess an address. If two or three more looks show none, call ask_user with kind "login" again and the person is asked.`;
+    return await this.withEvidence(async () => undefined, "ask_user: login (another sign-in looked for)", () => this.secrets.scrub(why + what), { settle: false });
+  }
+
+  /**
+   * Walk the site's own pages for a "Login" control whose form takes an identifier of `kind`: the home page, then one
+   * page of each kind linked from there (`onePageOfEachKind`), the ones under the page in view first, `WALK_PAGES` in
+   * all. Links in view only, never a sign-in address, another host or a way out. `control` with `form`: that form is
+   * open. Without `form`: the page shows someone signed in (`control` says how). `same`: the site's own control leads back to the page the walk began on.
+   */
+  private async walkToSignIn(from: Snapshot, kind: IdentifierKind): Promise<{ looked: string[] } | { same: true } | { control: string; on: string; form: boolean }> {
+    const looked: string[] = [];
+    if (!this.enabled.has("navigate") || !this.enabled.has("click") || !this.opts.interruptions) return { looked };
+    const start = new URL(from.url);
+    const kindsSeen = new Set<string>();
+    const queue = [new URL("/", start).href];
+    const until = Date.now() + WALK_MS;
+    let pressed = 0;
+    while (queue.length && looked.length < WALK_PAGES && Date.now() < until && !this.opts.signal?.aborted && !this.page.closed) {
+      const url = queue.shift()!;
+      const went = await this.harnessStep("navigate", { url }, this.lastSnapshot ?? from);
+      if (went.isError || safeHost(this.page.url) !== start.host.replace(/:\d+$/, "")) continue;
+      looked.push(new URL(this.page.url).pathname);
+      let snap = this.lastSnapshot ?? from;
+      let control = this.loginControlOn(snap, kind, start);
+      const greeting = (at: Snapshot) => at.nodes.map((n) => (n.visible ? (n.name || n.text || "").trim() : "")).find((t) => t && greetsSomeone(t));
+      const hello = !control && greeting(snap);
+      if (!control && this.loginControlOn(snap, kind)) return { same: true };
+      if (hello) return { control: `it shows "${clip(hello, 40)}"`, on: this.page.url, form: false };
+      if (control && pressed < 2) {
+        // A page can draw "Login" before it knows who is signed in: let it finish, and look again.
+        const loaded = Date.now() + SIGNED_IN_DRAW_MS;
+        while (Date.now() < loaded && !this.opts.signal?.aborted && (await this.page.main.evaluate<string>("document.readyState").catch(() => "complete")) !== "complete") await sleep(300);
+        const name = control.name;
+        const on = this.page.url;
+        snap = await captureSnapshot(this.page, { viewportBand: 1, previous: snap }).catch(() => snap);
+        control = this.loginControlOn(snap, kind, start);
+        if (!control) return { control: `its "${clip(name, 40)}" went away as the page finished loading`, on, form: false };
+        pressed++;
+        const r = await this.harnessStep("click", { ref: control.ref }, snap);
+        if (!r.isError && this.identifierField((await this.signInLook()).snap, kind).field) return { control: clip(name, 40), on, form: true };
+        continue;
+      }
+      const links = await this.page.main.evaluate<string[]>(LINKS_IN_VIEW_JS).catch(() => []);
+      queue.unshift(...onePageOfEachKind(links, this.page.url, kindsSeen));
+    }
+    return { looked };
+  }
+
+  /** The page's own control that opens a sign-in ("Login / Sign Up", "Login with mobile"), leaving out one that leads to `page`. */
+  private loginControlOn(snap: Snapshot, kind: IdentifierKind, page?: URL): { ref: string; name: string } | null {
+    for (const n of snap.nodes) {
+      if (!n.ref || !n.visible || !isPressable(n)) continue;
+      const name = Agent.controlWords(n).replace(/\s+/g, " ").trim();
+      if (!SIGN_IN_CONTROL.test(name) && !wayControl(name, kind)) continue;
+      const href = n.attrs["href"];
+      if (page && href && URL.canParse(href, snap.url) && new URL(href, snap.url).pathname.replace(/\/$/, "") === page.pathname.replace(/\/$/, "")) continue;
+      return { ref: n.ref, name };
+    }
+    return null;
   }
 
   /** The page's own control that switches its sign-in to a phone number or an email ("Use phone number", "Login with OTP"). */
@@ -9225,8 +9298,8 @@ export class Agent {
         // The page takes another kind (an email-only form given a phone number): the site's other sign-in is looked for
         // first, once; then asked once for the kind this page takes.
         const snap = this.lastSnapshot ?? before;
-        const elsewhere = this.otherSignIn(snap, readSignIn(snap.nodes), this.givenSignIn.get(site));
-        if (elsewhere) return await this.withEvidence(async () => undefined, "ask_user: login (another sign-in to look for)", () => elsewhere, { settle: false });
+        const elsewhere = await this.lookElsewhere(snap, readSignIn(snap.nodes), this.givenSignIn.get(site), reason);
+        if (elsewhere) return elsewhere;
         if (!this.flows.wasAnswered(site, "mismatch")) {
           this.flows.answered(site, "mismatch");
           this.givenSignIn.delete(site);
@@ -9347,8 +9420,8 @@ export class Agent {
       // A code box the classifier does not take for a code prompt (in a frame of a dialog): asked as a code all the same.
       if (codeShown) return await this.askCodePlain(question);
     }
-    const elsewhere = known ? this.otherSignIn(known.snap, seen, given) : null;
-    if (elsewhere) return await this.withEvidence(async () => undefined, "ask_user: login (another sign-in to look for)", () => elsewhere, { settle: false });
+    const elsewhere = known ? await this.lookElsewhere(known.snap, seen, given, reason) : null;
+    if (elsewhere) return elsewhere;
     if (!given || given.told >= 2) return null;
     // The first step of an email-or-username-first sign-in was given, and the page now asks for a password: the question
     // goes out at once, asking only for the password (the host knows the identifier), never the identifier again.

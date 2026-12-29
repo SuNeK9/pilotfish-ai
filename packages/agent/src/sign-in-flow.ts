@@ -9,7 +9,7 @@
 // one way the page offers, else one choice question) → type the identifier into a field that takes it → send the code
 // once → wait for it (a saved authenticator key, the inbox, then the person, asked once) → type it → signed in.
 
-import { looksLikePhone, signInPreference, type SignInWay } from "./sign-in.js";
+import { isAuthPath, looksLikePhone, signInPreference, type SignInWay } from "./sign-in.js";
 
 /** What a text input takes, read from its type, inputmode, autocomplete, pattern and words. */
 export type FieldTakes = "phone" | "email" | "either" | "user" | "code" | "password" | "other";
@@ -371,4 +371,47 @@ export class SignInFlows {
   wasAnswered(site: string, what: string): boolean {
     return !!this.sites.get(site)?.answered.has(what);
   }
+}
+
+/** Pages about the company or the rules, and ways out: never where a site's own sign-in button is looked for. */
+const NOT_A_SHOP_PAGE = /(?:^|[/_-])(?:about|blogs?|careers?|jobs|press|news|legal|terms|privacy|policy|policies|cookies?|refunds?|contact|help|support|faqs?|sitemap|log-?out|sign-?out|unsubscribe|delete|remove|cart|checkout)(?:$|[/._-])|\.[a-z0-9]{2,4}$/i;
+
+/**
+ * One address of each kind of page among a page's links, in the order to look: those under the page's own path first
+ * (a city's day passes from the city), then the rest as listed. Two links are of one kind when they differ only in a
+ * part that takes many values there (forty cities, a hundred products). Kinds in `seen` are left out, and new ones added.
+ */
+export function onePageOfEachKind(links: string[], from: string, seen: Set<string>, many = 4): string[] {
+  const base = new URL(from);
+  const here = base.pathname.replace(/\/$/, "");
+  const paths = new Map<string, string[]>();
+  for (const link of links) {
+    if (!URL.canParse(link, from)) continue;
+    const u = new URL(link, from);
+    if (u.host !== base.host || !/^https?:$/.test(u.protocol) || isAuthPath(u.pathname) || NOT_A_SHOP_PAGE.test(u.pathname)) continue;
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (parts.length && u.pathname.replace(/\/$/, "") !== here) paths.set(u.origin + u.pathname, parts);
+  }
+  // Part by part, a place where many values stand under the same beginning reads as "*".
+  const kinds = new Map([...paths.keys()].map((u) => [u, ""]));
+  for (let i = 0; i < 6; i++) {
+    const values = new Map<string, Set<string>>();
+    for (const [u, parts] of paths) if (parts[i] !== undefined) values.set(kinds.get(u)!, (values.get(kinds.get(u)!) ?? new Set()).add(parts[i]!));
+    const next = new Map([...paths].map(([u, parts]) => [u, parts[i] === undefined ? kinds.get(u)! : `${kinds.get(u)!}/${values.get(kinds.get(u)!)!.size > many ? "*" : parts[i]}`]));
+    for (const [u, k] of next) kinds.set(u, k);
+  }
+  const out: string[] = [];
+  // The address counts beside its kind: a page that lists fewer of them names the same one differently.
+  for (const [u, k] of kinds) {
+    if (!seen.has(k) && !seen.has(u)) out.push(u);
+    seen.add(k).add(u);
+  }
+  const under = (u: string) => (here && new URL(u).pathname.startsWith(`${here}/`) ? 0 : 1);
+  return out.sort((a, b) => under(a) - under(b));
+}
+
+/** A short line that shows only once someone is signed in: a way out, or a greeting with a name ("Hi Ada"), never "Hello, sign in". */
+export function greetsSomeone(line: string): boolean {
+  const t = line.replace(/\s+/g, " ").trim();
+  return t.length <= 40 && (/^(?:log|sign) ?out$/i.test(t) || /^(?:hi|hello|hey|welcome back),? (?!there\b|guest\b|user\b|sign|log|and\b|to\b|we\b|i\b|everyone\b|again\b)\p{L}[\p{L}\p{M}.' -]*[!👋]*$/iu.test(t));
 }

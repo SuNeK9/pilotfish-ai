@@ -256,7 +256,7 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
     const p = await browser.newPage();
     await p.navigate(`${origin}/elogin`);
     const asked: InterventionRequest[] = [];
-    const { client } = scripted((_s, turn, all) => (turn === 0 ? [{ name: "ask_user", input: { kind: "login", question: "The account page needs you signed in." } }] : done(/Welcome back, Ada/.test(all) ? "signed in" : "not signed in", /Welcome back, Ada/.test(all))));
+    const { client } = scripted((seen, turn, all) => (turn === 0 || /Not asked yet: this sign-in page takes only an email address/.test(seen) ? [{ name: "ask_user", input: { kind: "login", question: "The account page needs you signed in." } }] : done(/Welcome back, Ada/.test(all) ? "signed in" : "not signed in", /Welcome back, Ada/.test(all))));
     const r = await agentFor(p, client, {
       onIntervention: async (req: InterventionRequest) => {
         asked.push(req);
@@ -267,7 +267,7 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
     }).run("check my account");
     expect(asked.length).toBe(3);
     expect(asked[1]!.category).toBe("login");
-    expect(asked[1]!.message).toMatch(/asks for an email address, not the phone number you gave/);
+    expect(asked[1]!.message).toMatch(/asks for an email address, not the phone number (?:you gave|given before)/);
     // The phone never went into the email field; the email did, once.
     expect(posts.filter((x) => x.path === "/esend").map((x) => x.body["email"])).toEqual(["ada@example.com"]);
     expect(r.success).toBe(true);

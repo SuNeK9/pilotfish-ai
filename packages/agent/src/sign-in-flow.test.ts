@@ -14,6 +14,8 @@ import {
   unresolvedPlaceholders,
   wayControl,
   wordsIdentifier,
+  greetsSomeone,
+  onePageOfEachKind,
 } from "./sign-in-flow.js";
 
 const input = (attrs: Record<string, string>, name = "") => ({ tag: "input", attrs, name });
@@ -197,4 +199,30 @@ describe("asksSignIn", () => {
     for (const q of ["What is the one-time code the site texted to your mobile number?", "What is your password?", "Which OTP did you get?", "What is the verification code?", "What are your login details for the site?", "What code was sent to your email?", "Your 2FA code?", "Which email do you sign in with?", "Which account should I log in with?"]) expect(asksSignIn(q), q).toBe(true);
     for (const q of ["What is your delivery PIN code?", "Do you have a promo code?", "Which zip code should I search?", "Which dates is the stay for?", "What coupon code should I apply?", "What email should the receipt go to?", "Should I sign up for the newsletter with your email?", "What phone number should the delivery partner call?"]) expect(asksSignIn(q), q).toBe(false);
   });
+});
+
+describe("onePageOfEachKind", () => {
+  const at = (from: string, links: string[], seen = new Set<string>()) => onePageOfEachKind(links.map((l) => new URL(l, from).href), from, seen).map((u) => new URL(u).pathname);
+
+  it("many pages of one kind give one; the kinds under the page itself come first", () => {
+    const cities = ["/north", "/south", "/east", "/west", "/hill", "/lake"];
+    const seen = new Set<string>();
+    expect(at("https://desks.example/", [...cities, "/plans"], seen)).toEqual(["/north"]);
+    expect(at("https://desks.example/north", [...cities, "/brands/a", "/north/day-pass/north", "/north/rooms/north"], seen)).toEqual(["/north/day-pass/north", "/north/rooms/north", "/brands/a"]);
+    // The same kinds again: nothing new to look at.
+    expect(at("https://desks.example/north", ["/north/day-pass/north", "/brands/a"], seen)).toEqual([]);
+  });
+
+  it("few siblings are each a kind of their own", () => {
+    expect(at("https://shop.example/", ["/women", "/men", "/kids"])).toEqual(["/women", "/men", "/kids"]);
+  });
+
+  it("other hosts, sign-in addresses, ways out, rules and files are left out", () => {
+    expect(at("https://shop.example/", ["https://other.example/a", "/login", "/account/sign-in", "/logout", "/user/sign-out", "/terms", "/privacy-policy", "/blog/new", "/cart", "/list.pdf", "mailto:ada@example.com", "/", "#x", "/sale"])).toEqual(["/sale"]);
+  });
+});
+
+it("a line only someone signed in sees", () => {
+  for (const t of ["Hi Ada", "Hello, Ada Lovelace", "Welcome back, Ada!", "Log out", "Sign out", "Hi Zoë"]) expect(greetsSomeone(t), t).toBe(true);
+  for (const t of ["Hello, sign in", "Hi there", "Hello guest", "Welcome back", "Welcome to Desks", "Log in", "Hi, we are a small team that builds desks for everyone", "Hire a desk", "History"]) expect(greetsSomeone(t), t).toBe(false);
 });
