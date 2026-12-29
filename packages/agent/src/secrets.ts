@@ -314,7 +314,7 @@ export class SecretBroker {
    * The phone number or email address the person gave to sign in to `site` with a one-time code (no password):
    * one placeholder the model can type, usable only on the site and its subdomains, masked like any secret.
    */
-  addIdentifier(site: string, value: string, kind: "phone" | "email"): string {
+  addIdentifier(site: string, value: string, kind: "phone" | "email" | "username"): string {
     const name = `${site.replace(/[^a-zA-Z0-9_.-]/g, "_")}.entered_${kind}`;
     const prev = this.secrets.get(name);
     if (prev?.value && prev.value !== value) this.retired.set(prev.value, name);
@@ -366,6 +366,12 @@ export class SecretBroker {
     return this.namesFor(host)
       .filter((name) => /(?:^|[._])(?:username|phone|email)$/i.test(name))
       .map((name) => ({ name, kind: identifierKindOf(this.secrets.get(name)?.value ?? "") }));
+  }
+
+  /** The email, phone or username behind placeholder `name`, for the host's own sign-in form (never a password or code; never a model). */
+  personId(name: string): string | undefined {
+    this.expire();
+    return PERSON_ID_NAME.test(name) ? this.secrets.get(name)?.value : undefined;
   }
 
   /** The TOTP-backed secret usable on `host`, if any (for filling a 2FA field without asking). */

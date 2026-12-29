@@ -82,6 +82,8 @@ def sign_in_of(question: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]
         out["accounts"] = accounts
     if isinstance(s.get("identifier"), str) and s["identifier"].strip() and "password" in ways:
         out["identifier"] = s["identifier"]
+    if s.get("takes") in ("email", "email_or_phone"):
+        out["takes"] = s["takes"]
     if s.get("byPerson") is True:
         out["byPerson"] = True
     out["unclear"] = not ways and not providers

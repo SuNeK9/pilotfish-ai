@@ -30,7 +30,18 @@ export interface SignInSeen {
    * SSO", "Continue to your workspace"), offered as answers to "how do you sign in" beside the person's own words.
    */
   choices?: string[];
+  /**
+   * What the page's one box takes, on a page that asks for the email, phone or username first (`identifier_first`):
+   * "email", or "email_or_phone"; absent, any of them (a username too). The form's label and check follow it.
+   */
+  takes?: IdentifierTakes;
 }
+
+/** What a page that asks for the identifier first takes (`SignInSeen.takes`). */
+export const IDENTIFIER_TAKES = ["email", "email_or_phone"] as const;
+export type IdentifierTakes = (typeof IDENTIFIER_TAKES)[number];
+/** The label of the one box of an `identifier_first` form. */
+export const identifierLabel = (takes?: IdentifierTakes): string => (takes === "email" ? "Email" : takes === "email_or_phone" ? "Phone number or email" : "Email, phone or username");
 
 /** One of the person's saved accounts with a provider the page offers: its name and the account's login, masked. */
 export interface SavedProviderAccount {
@@ -260,7 +271,7 @@ export function readSignIn(all: Iterable<SignInNode>): SignInSeen & { codeStep: 
   const at = new Map<SignInWay, number>();
   const add = (w: SignInWay, i: number) => void (at.has(w) || at.set(w, i));
   const providers: string[] = [];
-  const fields: Array<{ f: Field; i: number }> = [];
+  const fields: Array<{ f: Field; i: number; user?: boolean }> = [];
   const texts: string[] = [];
   const words: string[] = [];
   const choices: string[] = [];
@@ -272,7 +283,8 @@ export function readSignIn(all: Iterable<SignInNode>): SignInSeen & { codeStep: 
     if (n.text) texts.push(n.text);
     const f = fieldOf(n);
     if (f) {
-      fields.push({ f, i });
+      // An email field that says a username goes there too ("Email or username") takes any of them.
+      fields.push({ f, i, user: USER_FIELD.test([n.name, n.attrs["placeholder"], n.attrs["aria-label"]].filter(Boolean).join(" ")) });
       if (f !== "code") word(n.name || n.attrs["placeholder"] || n.attrs["aria-label"]);
       return;
     }
@@ -297,6 +309,7 @@ export function readSignIn(all: Iterable<SignInNode>): SignInSeen & { codeStep: 
   const ids = fields.filter((x) => x.f !== "password" && x.f !== "code");
   const pw = fields.find((x) => x.f === "password");
   let first: SignInWay | undefined;
+  let takes: IdentifierTakes | undefined;
   if (pw) {
     first = "password";
     at.set("password", Math.min(at.get("password") ?? Infinity, ids[0]?.i ?? pw.i, pw.i));
@@ -308,6 +321,7 @@ export function readSignIn(all: Iterable<SignInNode>): SignInSeen & { codeStep: 
       first = "phone_code";
       add("email_code", i);
     } else first = "identifier_first";
+    if (first === "identifier_first" && !(ids[0]!.user)) takes = f === "email" ? "email" : f === "either" ? "email_or_phone" : undefined;
     add(first, i);
   }
   // "Continue with email": an email way, with a code when the page says it sends one.
@@ -322,7 +336,7 @@ export function readSignIn(all: Iterable<SignInNode>): SignInSeen & { codeStep: 
   const pageWords = words.join(" · ").slice(0, 200);
   // Offered only when nothing else could be read: a way or provider read is what the form shows.
   const offer = !ways.length && !providers.length && !codeStep ? choices.slice(0, MAX_CHOICES) : [];
-  return { ways, providers: providers.slice(0, 8), ...(pageWords ? { pageWords } : {}), ...(offer.length ? { choices: offer } : {}), codeStep };
+  return { ways, providers: providers.slice(0, 8), ...(pageWords ? { pageWords } : {}), ...(offer.length ? { choices: offer } : {}), ...(takes ? { takes } : {}), codeStep };
 }
 
 /** How the person asked to sign in: a phone number and a texted code, an email and a code, or a password. */
@@ -368,18 +382,53 @@ export function looksLikePhone(s: string): boolean {
 const NUMBER_ASKED = /\b(phone|mobile|cell)\s?(number|no\b\.?|#)|\bnumber\b[^?.!]{0,20}\b(phone|mobile)\b/i;
 /** The question asks for a code, not a number: "the code sent to your mobile number", "enter the OTP". */
 const CODE_ASKED = /\b(code|otp|pin|passcode)\b[^?.!]{0,30}\b(sent|texted|received|you got|you get|from)\b|\b(enter|what|type|share|give|tell)\b[^?.!]{0,15}\b(code|otp|pin|passcode)\b/i;
-const SIGN_IN_WORDS = /\b(sign[- ]?in|log ?in|login|otp|verification|verify|one[- ]time)\b/i;
+const SIGN_IN_WORDS = /\b(sign(?:ing)?[- ]?in|log(?:ging)?[- ]?in|login|otp|verification|verify|one[- ]time)\b/i;
+/** Signing in named outright (a code alone may be a delivery's or a payment's). */
+const SIGNS_IN = /\b(?:sign(?:ing|ed)?[- ]?(?:in|into)|log(?:ging|ged)?[- ]?(?:in|into)|login)\b/i;
+/** A sentence that asks for something. */
+const ASKS = /\?\s*$|\b(?:what|which|please|provide|share|give|tell|enter|type|send|need|confirm)\b/i;
+/** A number for someone or something other than the sign-in: a delivery contact, a traveller. */
+const OTHER_NUMBER = /\b(?:courier|driver|deliver(?:y|ies)|recipient|receiver|passenger|travell?er|guest|contact)\b/i;
+/** A new account's details, or a field about something else the person's email or password may be asked for. */
+const NOT_THIS_SIGN_IN = /\b(?:new|create|creating|sign(?:ing)?[- ]?up|register|receipt|invoice|newsletter|wi-?fi)\b/i;
+const LOGIN_ASKED = /\b(?:e-?mail(?: address| id)?|user ?name|user ?id|password|credentials|login details)\b/i;
+const sentencesOf = (t: string) => t.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+/** A form field that is only the name of a sign-in detail ("Mobile number", "Registered email", "Password"). */
+const BARE_DETAIL = /^(?:please )?(?:enter |your |the |registered |account |login |sign[- ]?in )*(?:phone|mobile|cell|e-?mail|user ?name|user ?id|password)(?: (?:number|no\.?|address|id))?(?: (?:or|\/) (?:phone|mobile|e-?mail|user ?name)(?: (?:number|no\.?|address|id))?)*[ :?*.]*$/i;
 
 /**
  * A free-form question that asks the person for the phone number to sign in with ("What phone number should GrocerySite use
  * to send the sign-in OTP?"): it is the sign-in hand-off's to ask, whose form takes the number as a placeholder (it
  * never reaches the model) and opens on the phone way. Live, 6 Nov: asked as a question, it was shown as a code box,
  * since it names the OTP. A question for the code itself, or for a phone number with no sign-in in view (a delivery
- * contact on a checkout form), is not one. `onAuthPage`: the page's address is a sign-in page's.
+ * contact on a checkout form), is not one. `onAuthPage`: the page's address is a sign-in page's. Read sentence by
+ * sentence (29 Dec, live: "Which mobile number should I use to sign in? The site will text a code to it, and you'll
+ * need to give me that code next" names the code only to say what follows, and was put as a plain question; the
+ * sign-in form then asked for the number again).
  */
 export function asksSignInNumber(question: string, onAuthPage = false): boolean {
-  if (!NUMBER_ASKED.test(question) || CODE_ASKED.test(question)) return false;
-  return onAuthPage || SIGN_IN_WORDS.test(question);
+  if (!onAuthPage && !SIGN_IN_WORDS.test(question)) return false;
+  return sentencesOf(question).some((s) => NUMBER_ASKED.test(s) && ASKS.test(s) && !CODE_ASKED.test(s) && (!OTHER_NUMBER.test(s) || SIGNS_IN.test(s)));
+}
+
+/**
+ * A question for what signing in to the site takes: the phone number (`asksSignInNumber`), or, signing in named, the
+ * email, username or password. The sign-in hand-off's to ask, once, as the site's page takes it: put as a plain
+ * question the answer reaches the model, and the form asks for it a second time.
+ */
+export function asksSignInDetails(question: string, onAuthPage = false): boolean {
+  if (asksSignInNumber(question, onAuthPage)) return true;
+  if (!SIGNS_IN.test(question)) return false;
+  return sentencesOf(question).some((s) => LOGIN_ASKED.test(s) && ASKS.test(s) && !CODE_ASKED.test(s) && !NOT_THIS_SIGN_IN.test(s));
+}
+
+/**
+ * Which fields of a question with several (`ask_user` `questions`) are for signing in: a field that says so itself, or
+ * one that only names a sign-in detail ("Mobile number") under a line about signing in.
+ */
+export function signInFields(intro: string, labels: readonly string[], onAuthPage = false): boolean[] {
+  const about = SIGNS_IN.test(intro);
+  return labels.map((l) => asksSignInDetails(/\?\s*$/.test(l) ? l : `${l}?`, onAuthPage) || (about && BARE_DETAIL.test(l.trim())));
 }
 
 /**
@@ -460,6 +509,7 @@ export const SignInAskSchema = z
     accounts: z.array(z.object({ provider: z.string().trim().min(1).max(40), account: z.string().trim().min(1).max(120) }).strict()).max(MAX_ACCOUNTS).optional(),
     identifier: z.string().trim().min(1).max(120).optional(),
     byPerson: z.literal(true).optional(),
+    takes: z.enum(IDENTIFIER_TAKES).optional(),
   })
   .strict()
   .refine((a) => new Set(a.ways).size === a.ways.length && new Set(a.providers).size === a.providers.length, { message: "each way and provider once" })
@@ -483,6 +533,7 @@ export function parseSignInAsk(x: unknown): SignInAsk | null {
     ...(a.accounts?.length ? { accounts: a.accounts } : {}),
     ...(a.identifier ? { identifier: a.identifier } : {}),
     ...(a.byPerson ? { byPerson: true as const } : {}),
+    ...(a.takes ? { takes: a.takes } : {}),
   };
 }
 
@@ -526,7 +577,7 @@ export function signInAsk(seen: Partial<SignInSeen> | null | undefined, prefers?
   const want = prefers ? PREFERRED[prefers].find((w) => ways.includes(w)) : undefined;
   const opensOn = want ?? ways.find((w) => FORM_WAYS.includes(w));
   const asked = prefers && !want && !ways.includes(PREFERENCE_WAY[prefers]) ? PREFERENCE_WAY[prefers] : undefined;
-  return { ways, providers, ...(opensOn ? { opensOn } : {}), ...(asked ? { asked } : {}), ...(pageWords ? { pageWords } : {}), ...(choices.length ? { choices } : {}) };
+  return { ways, providers, ...(opensOn ? { opensOn } : {}), ...(asked ? { asked } : {}), ...(pageWords ? { pageWords } : {}), ...(choices.length ? { choices } : {}), ...(seen?.takes && ways.includes("identifier_first") ? { takes: seen.takes } : {}) };
 }
 
 /** Nothing of the sign-in could be read: the question asks how the person signs in, with the page's words. */
@@ -540,7 +591,7 @@ export const signInHasForm = (a: SignInSeen): boolean => a.ways.some((w) => FORM
  * first), a phone for a code the phone way (or …first), an email for a code the email way (or …first). The same rule
  * every surface draws its forms by, checked again where answers arrive.
  */
-export function signInAnswerProblem(a: SignInSeen & Pick<SignInAsk, "accounts" | "identifier">, answer: { type: string; channel?: string; provider?: string; username?: boolean }): string | null {
+export function signInAnswerProblem(a: SignInSeen & Pick<SignInAsk, "accounts" | "identifier">, answer: { type: string; channel?: string; provider?: string; username?: boolean; identifier?: string }): string | null {
   const has = (...w: SignInWay[]) => w.some((x) => a.ways.includes(x));
   const offers = signInWaysText(a) || "no way pilotfish could read";
   // One of the person's saved provider accounts the question offered.
@@ -550,6 +601,7 @@ export function signInAnswerProblem(a: SignInSeen & Pick<SignInAsk, "accounts" |
     return null;
   }
   // An email, phone or username alone, for a page that asks for it first: the site says what comes next.
+  if (answer.type === "identifier" && has("identifier_first") && a.takes === "email" && answer.identifier && !/^[^\s@]+@[^\s@]+$/.test(answer.identifier.trim())) return "This page takes an email address first.";
   if (answer.type === "identifier" && !has("identifier_first")) return `This page does not take an email or username first; it offers ${offers}.`;
   // Only the password, for the identifier given before.
   if (answer.type === "credentials" && !answer.provider && answer.username === false && !a.identifier) return "Give the email, phone or username with the password: none was given for this sign-in yet.";

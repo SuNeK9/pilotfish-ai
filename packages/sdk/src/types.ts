@@ -126,6 +126,8 @@ export interface SignInAsk {
   identifier?: string;
   /** The person said they sign in themselves: open on the browser (the answer page's live view). */
   byPerson?: true;
+  /** What the page's one box takes when it asks for that first (`identifier_first`); absent: an email, a phone or a username. */
+  takes?: "email" | "email_or_phone";
 }
 
 /** One answer a question offers: its words, and the answer to send when the person picks it, as it is. */
@@ -215,6 +217,7 @@ export function signInOf(q: Question | null | undefined): (SignInAsk & { unclear
     ...(accounts.length ? { accounts } : {}),
     ...(identifier ? { identifier } : {}),
     ...(o["byPerson"] === true ? { byPerson: true as const } : {}),
+    ...(o["takes"] === "email" || o["takes"] === "email_or_phone" ? { takes: o["takes"] } : {}),
     unclear: !ways.length && !providers.length,
   };
 }
@@ -329,7 +332,7 @@ export type Answer =
   | { type: "saved_account"; provider: string }
   /** Sign in with no password: the phone number (sms) or email a one-time code goes to. */
   | { type: "code_login"; identifier: string; channel: "sms" | "email" }
-  /** An email or phone alone, for a page that asks for it first (`identifier_first`): what the site asks next is asked then. */
+  /** An email, phone or username alone, for a page that asks for it first (`identifier_first`): what the site asks next is asked then. */
   | { type: "identifier"; identifier: string }
   /** A payment question's way to pay: an option's id, "new_upi" (with `upi`), "approve" or "not_now". Card numbers go on `answerUrl` only. */
   | { type: "pay"; choice: string; upi?: string; save?: boolean };

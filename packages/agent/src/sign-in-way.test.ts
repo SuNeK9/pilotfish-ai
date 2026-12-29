@@ -318,6 +318,74 @@ describe("a question for the phone number to sign in with", () => {
     expect(asksSignInNumber("What is the verification code texted to your phone number?")).toBe(false);
     expect(asksSignInNumber("What phone number should the courier call for delivery?")).toBe(false);
     expect(asksSignInNumber("Veg or non-veg?", true)).toBe(false);
+    expect(asksSignInNumber("Which mobile number should the driver call? You will sign in later.")).toBe(false);
+  });
+
+  it("29 Dec: naming the code that follows does not make it a question for the code", async () => {
+    const { asksSignInNumber } = await import("./sign-in.js");
+    expect(asksSignInNumber("Which mobile number should I use to sign in? The site will text a code to it, and you'll need to give me that code next.")).toBe(true);
+    expect(asksSignInNumber("I need your phone number for signing in. An OTP will be sent to it.")).toBe(true);
+    expect(asksSignInNumber("Please enter the code sent to your phone to sign in.")).toBe(false);
+  });
+
+  it("the email, username or password for signing in is the hand-off's too; a new account's or a receipt's is not", async () => {
+    const { asksSignInDetails } = await import("./sign-in.js");
+    for (const t of ["What email should I use to log in?", "Please share your username and password so I can sign in.", "What are your login details?"]) expect(asksSignInDetails(t), t).toBe(true);
+    for (const t of [
+      "Which email should the receipt go to?",
+      "What email should I use to create a new account and sign in?",
+      "Which size do you want? You are signed in already.",
+      "What is the email address of the person to invite?",
+      "Please enter the login code we emailed you.",
+    ]) expect(asksSignInDetails(t), t).toBe(false);
+  });
+
+  it("of a form with several fields, only the sign-in's are the hand-off's", async () => {
+    const { signInFields } = await import("./sign-in.js");
+    expect(signInFields("I need your sign-in details for the shop.", ["Mobile number", "Password"])).toEqual([true, true]);
+    expect(signInFields("Before I log in and order:", ["Registered email or mobile number", "Which size?", "Delivery address"])).toEqual([true, false, false]);
+    expect(signInFields("To book the trip:", ["Passenger mobile number", "Email for the ticket"])).toEqual([false, false]);
+  });
+});
+
+describe("a question whose arguments were written as text (29 Dec)", () => {
+  const tag = (name: string, body: string) => `<parameter name="${name}">${body}`;
+  it("the fields go back where they belong and no markup is left", async () => {
+    const { askInput } = await import("./agent.js");
+    expect(askInput({ question: `I need two things.\n${tag("questions", '[{"question":"Which size?","options":["S","M"]},{"question":"Which colour?"}]')}` })).toEqual({
+      question: "I need two things.",
+      questions: [{ question: "Which size?", options: ["S", "M"] }, { question: "Which colour?" }],
+    });
+    // One field and no line over it: that is the question. Cut-off JSON is read as far as it goes.
+    expect(askInput({ question: tag("questions", '[{"question":"Which mobile number should I use?"}]') })).toEqual({ question: "Which mobile number should I use?" });
+    expect(askInput({ question: tag("questions", '[{"question":"Which size?"},{"question":"Which colour?"},{"quest') })).toMatchObject({ questions: [{ question: "Which size?" }, { question: "Which colour?" }] });
+    expect(askInput({ question: `Sign in to go on.</parameter>\n${tag("kind", "login</parameter>")}` })).toEqual({ question: "Sign in to go on.", kind: "login" });
+  });
+  it("an ordinary question is left alone", async () => {
+    const { askInput } = await import("./agent.js");
+    const q = { question: "Is a price < 500 fine, or > 500?", questions: [{ question: "Which parameter?" }] };
+    expect(askInput(q)).toBe(q);
+  });
+});
+
+describe("what a page that asks for the identifier first takes (29 Dec)", () => {
+  const box = (label: string, type = "text"): Array<{ tag: string; attrs: Record<string, string>; name: string; text?: string; visible: boolean; ref: string }> => [
+    { tag: "input", attrs: { type, "aria-label": label }, name: label, visible: true, ref: "e1" },
+    { tag: "button", attrs: {}, name: "Continue", text: "Continue", visible: true, ref: "e2" },
+  ];
+  it("in its own terms; a box that also takes a username says nothing", async () => {
+    const { readSignIn } = await import("./sign-in.js");
+    expect(readSignIn(box("Enter mobile number or email"))).toMatchObject({ ways: ["identifier_first"], takes: "email_or_phone" });
+    expect(readSignIn(box("Email", "email"))).toMatchObject({ ways: ["identifier_first"], takes: "email" });
+    expect(readSignIn(box("Email or username")).takes).toBeUndefined();
+  });
+});
+
+describe("a button that signs in with a code instead of a password (29 Dec)", () => {
+  it("is one that sends a code; never a forgotten password, an app's code or a resend", async () => {
+    const { codeInsteadControl } = await import("./sign-in-flow.js");
+    for (const t of ["Get an OTP on your phone", "Sign in with a one-time code", "Email me a code", "Use a verification code instead", "Login with OTP"]) expect(codeInsteadControl(t), t).toBe(true);
+    for (const t of ["Forgot password?", "Reset with a code", "Use a code from your authenticator app", "Resend code", "Scan QR code", "Sign in", "Have a promo code?", "Use a recovery code"]) expect(codeInsteadControl(t), t).toBe(false);
   });
 });
 

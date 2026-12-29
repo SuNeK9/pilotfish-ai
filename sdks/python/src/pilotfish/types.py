@@ -100,6 +100,9 @@ class SignInAsk(TypedDict, total=False):
     identifier: str
     #: The person said they sign in themselves: open on the browser (the answer page's live view).
     byPerson: bool
+    #: What the page's one box takes when it asks for that first (``identifier_first``): ``email`` or ``email_or_phone``;
+    #: absent: an email, a phone or a username.
+    takes: Literal["email", "email_or_phone"]
 
 
 class ReplyOption(TypedDict, total=False):
@@ -229,7 +232,7 @@ class Answer(TypedDict, total=False):
     "credentials"|"code_login"|"identifier"|"saved_account"|"pay", ...}``. A code or login sent here reaches only the run's
     secret store (never the model, events or webhooks); a payment's card numbers go on ``answerUrl`` only. ``credentials``
     with no ``username`` is the password alone, for the identifier already given (``signIn["identifier"]``);
-    ``identifier`` is an email or phone alone for a page that asks for it first; ``saved_account`` (with ``provider``)
+    ``identifier`` is an email, phone or username alone for a page that asks for it first; ``saved_account`` (with ``provider``)
     signs in with one of ``signIn["accounts"]``."""
 
     type: Literal["yes", "no", "done", "skip", "cancel", "resend", "signup", "text", "code", "credentials", "code_login", "identifier", "saved_account", "pay"]

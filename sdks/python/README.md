@@ -95,7 +95,8 @@ done = pf.tasks.wait(t["id"])               # until it ends, or waits on a quest
   `accounts` are the person's saved accounts with a provider the page offers (offer them first:
   `{"type": "saved_account", "provider": "Google"}` signs in with one); `identifier` is the email or phone they gave a
   step ago, so only the password is asked (`{"type": "credentials", "password": ...}`, on `answerUrl`); `byPerson` means
-  they said they sign in themselves.
+  they said they sign in themselves; `takes` (`email` or `email_or_phone`) is what the one box of an `identifier_first`
+  page takes (absent: an email, a phone or a username).
 - `tasks.message(id, "use the cheaper one")` tells a running task something; it reads it before its next step.
 - `tasks.cancel(id)`, `tasks.pause(id)` / `tasks.resume(id)` (take the browser over and hand it back),
   `tasks.rerun(id)`, `tasks.thread(id)`, `tasks.delete_session(id)`.

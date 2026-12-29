@@ -112,6 +112,11 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
             site.signedIn = true;
             return go(url.searchParams.get("next") ?? "/home");
           }
+          case "/id":
+            return go(`/pass${url.search}`);
+          case "/idotp":
+            newCode();
+            return go("/verify");
           case "/esend":
             if (!/@/.test(body["email"] ?? "")) return go("/elogin?e=email");
             newCode();
@@ -150,6 +155,13 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
         case "/elogin":
           // An email-only form, with nothing saying it sends a code: an email (or username) first, the rest next.
           return html(page("Sign in", `<h1>Sign in</h1><form method="post" action="/esend"><label for="e">Email</label><input id="e" name="email" type="email"><button>Continue</button></form>`));
+        case "/shop":
+          return html(page("Shop", site.signedIn ? `<h1>Welcome back, Ada</h1>` : `<h1>Today's deals</h1><p>Kettle ₹899</p><p>Lamp ₹499</p><a href="/id">Hello, sign in</a>`));
+        case "/id":
+          // One box for the phone number, email or username; the next page wants a password (and, with no ?plain, offers a code).
+          return html(page("Sign in", `<h1>Sign in</h1><form method="post" action="/id${url.search}"><label for="i">Enter mobile number or email</label><input id="i" name="who" type="text"><button>Continue</button></form>`));
+        case "/pass":
+          return html(page("Sign in", `<h1>Sign in</h1><form method="post" action="/pw"><label for="p">Password</label><input id="p" name="password" type="password"><button>Sign in</button></form><p><a href="/pw">Forgot password?</a></p>${url.searchParams.has("plain") ? "" : `<form method="post" action="/idotp"><button>Get an OTP on your phone</button></form>`}`));
         case "/ecode":
           return html(page("Check your email", `<h1>Enter the code we emailed you</h1><form method="post" action="/ecode"><input name="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="6" aria-label="Code"><button>Verify</button></form>`));
         case "/pk":
@@ -273,6 +285,71 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
     expect(r.success).toBe(true);
     await p.close();
   }, 120_000);
+
+  /** The person answers what is asked: the box's number, a code, or a password; every request is kept. */
+  const person = (asked: InterventionRequest[], id: { identifier: string; channel: "sms" | "email"; username?: true } = { identifier: "9876543210", channel: "sms" }) => ({
+    onIntervention: async (req: InterventionRequest) => {
+      asked.push(req);
+      if (req.category !== "login") return { status: "code" as const, code: site.code };
+      if (req.signIn?.ways.includes("password")) return { status: "credentials" as const, username: id.identifier, password: "hunter2" };
+      return { status: "code_login" as const, ...id, firstStep: true as const };
+    },
+  });
+
+  // 29 Dec, a real run: the number asked as a plain question (its card titled with the call's own markup), asked again on
+  // the sign-in form beside a password the page did not ask for, then the password, where the page offered a code.
+  it("the number asked before any sign-in page: the page is opened first, its one box is asked once, and the page's code is taken over its password", async () => {
+    reset();
+    const p = await browser.newPage();
+    await p.navigate(`${origin}/shop`);
+    const asked: InterventionRequest[] = [];
+    const plain: string[] = [];
+    const ask: Turn = [{ name: "ask_user", input: { question: '<parameter name="questions">[{"question":"Which mobile number should I use to sign in? The site will text a code to it, and you will need to give me that code next."}]' } }];
+    const { client, seen } = scripted((s, turn, all) => {
+      if (/Welcome back, Ada/.test(all)) return done("signed in");
+      if (turn === 0) return ask;
+      if (turn === 1) return [{ name: "click", input: { ref: lastRef(all, /Hello, sign in/) } }];
+      return turn === 2 ? [{ name: "ask_user", input: { kind: "login", question: "Sign in to see the orders." } }] : done("not signed in", false);
+    });
+    const r = await agentFor(p, client, { ...person(asked), askUser: async (q: string) => (plain.push(q), "9876543210") }).run("show my past orders");
+    expect(seen[1]).toMatch(/Not asked yet: this page shows no sign-in form/);
+    expect(plain).toEqual([]);
+    expect(asked.map((a) => a.category === "login")).toEqual([true, false]);
+    expect(asked[0]!.signIn).toMatchObject({ ways: ["identifier_first"], takes: "email_or_phone" });
+    expect(posts.filter((x) => x.path === "/id").map((x) => x.body["who"])).toEqual(["9876543210"]);
+    expect(site.sends).toBe(1);
+    expect(posts.some((x) => x.path === "/pw")).toBe(false);
+    expect(seen.join("\n")).not.toContain("9876543210");
+    expect(r.success).toBe(true);
+    await p.close();
+  }, 120_000);
+
+  for (const c of [
+    { name: "with no code on offer: the password alone is asked, for the number given", at: "/id?plain=1", task: "show my past orders", id: { identifier: "9876543210", channel: "sms" as const } },
+    { name: "when their words chose the password: the code is left alone", at: "/id", task: "show my past orders, I will sign in with my password", id: { identifier: "9876543210", channel: "sms" as const } },
+    { name: "with a username: it goes in alone, then the password is asked", at: "/id?plain=1", task: "show my past orders", id: { identifier: "ada_l", channel: "email" as const, username: true as const } },
+  ])
+    it(`a password page after the first box, ${c.name}`, async () => {
+      reset();
+      const p = await browser.newPage();
+      await p.navigate(`${origin}${c.at}`);
+      const asked: InterventionRequest[] = [];
+      const { client, seen } = scripted((_s, turn, all) => {
+        if (/Welcome back, Ada/.test(all)) return done("signed in");
+        const pw = /\{\{([^}]*password[^}]*)\}\}/.exec(all)?.[1];
+        if (pw) return [{ name: "type", input: { ref: lastRef(all, /type="password"/), text: `{{${pw}}}`, submit: true } }];
+        return turn < 3 ? [{ name: "ask_user", input: { kind: "login", question: "Sign in to see the orders." } }] : done("not signed in", false);
+      });
+      const r = await agentFor(p, client, person(asked, c.id)).run(c.task);
+      expect(asked.length).toBe(2);
+      expect(asked[1]!.signIn?.ways).toContain("password");
+      expect(asked[1]!.given).toBe(c.id.identifier);
+      expect(posts.filter((x) => x.path === "/id").map((x) => x.body["who"])).toEqual([c.id.identifier]);
+      expect(site.sends).toBe(0);
+      expect(seen.join("\n")).not.toContain(c.id.identifier);
+      expect(r.success).toBe(true);
+      await p.close();
+    }, 120_000);
 
   it("a passkey page with another way: the harness takes the site's other route, and the person is asked on the form there", async () => {
     reset();

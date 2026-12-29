@@ -579,6 +579,9 @@ def test_sign_in_of_checks_the_field_as_the_typescript_sdk_does() -> None:
     accounts = [{"provider": "Google", "account": "a•••@example.com"}, {"provider": "Apple", "account": "x"}, {"provider": 3}]
     assert pilotfish.sign_in_of(q({"ways": ["password"], "providers": ["Google"], "accounts": accounts, "identifier": "a•••@example.com", "byPerson": True})) == {"ways": ["password"], "providers": ["Google"], "accounts": [{"provider": "Google", "account": "a•••@example.com"}], "identifier": "a•••@example.com", "byPerson": True, "unclear": False}
     assert pilotfish.sign_in_of(q({"ways": ["phone_code"], "providers": [], "identifier": "a•••@example.com", "byPerson": "yes"})) == {"ways": ["phone_code"], "providers": [], "unclear": False}
+    # What the one box of a page that asks for it first takes: a known word only.
+    assert pilotfish.sign_in_of(q({"ways": ["identifier_first"], "providers": [], "takes": "email_or_phone"})) == {"ways": ["identifier_first"], "providers": [], "takes": "email_or_phone", "unclear": False}
+    assert pilotfish.sign_in_of(q({"ways": ["identifier_first"], "providers": [], "takes": "anything"})) == {"ways": ["identifier_first"], "providers": [], "unclear": False}
     assert pilotfish.sign_in_of(q("password")) is None
     assert pilotfish.sign_in_of({"id": "q2", "category": "captcha", "signIn": {"ways": ["password"], "providers": []}}) is None
     assert pilotfish.sign_in_of(None) is None

@@ -51,6 +51,11 @@ export interface InterventionRequest {
   /** A sign-in page's country code beside its phone field ("+91"), when it shows one: the card's phone form starts there. */
   dialCode?: string;
   /**
+   * A sign-in now asking for the password: the email, phone or username the person gave for it before in this run (on a
+   * question, or in their own words), so the host asks only for the password. The host's own process only.
+   */
+  given?: string;
+  /**
    * This site's sign-in was skipped earlier in the run, and the site will not go further without it: the host may
    * pause the run with the sign-in to fill in, rather than ask again.
    */
@@ -118,6 +123,8 @@ export interface CodeLoginResponse {
   /** The phone number or email address the site sends the code to. */
   identifier: string;
   channel: "sms" | "email";
+  /** `identifier` is a username, neither a phone number nor an email (with `firstStep`; `channel` then says nothing). */
+  username?: true;
   /**
    * The first step of a sign-in that asks for the email, phone or username first, given with no password: the agent
    * types it and continues, and what the site asks next decides the rest (a code, a password asked for alone, an

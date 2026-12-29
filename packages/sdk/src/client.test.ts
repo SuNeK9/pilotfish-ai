@@ -389,6 +389,9 @@ describe("a sign-in question's ways (signInOf)", () => {
     const accounts = [{ provider: "Google", account: "a•••@example.com" }, { provider: "Apple", account: "x" }, { provider: 3 }];
     expect(signInOf(q({ ways: ["password"], providers: ["Google"], accounts, identifier: "a•••@example.com", byPerson: true }))).toEqual({ ways: ["password"], providers: ["Google"], accounts: [{ provider: "Google", account: "a•••@example.com" }], identifier: "a•••@example.com", byPerson: true, unclear: false });
     expect(signInOf(q({ ways: ["phone_code"], providers: [], identifier: "a•••@example.com", byPerson: "yes" }))).toEqual({ ways: ["phone_code"], providers: [], unclear: false });
+    // What the one box of a page that asks for it first takes: a known word only.
+    expect(signInOf(q({ ways: ["identifier_first"], providers: [], takes: "email_or_phone" }))).toEqual({ ways: ["identifier_first"], providers: [], takes: "email_or_phone", unclear: false });
+    expect(signInOf(q({ ways: ["identifier_first"], providers: [], takes: "anything" }))).toEqual({ ways: ["identifier_first"], providers: [], unclear: false });
     expect(signInOf(q("password"))).toBeNull();
     expect(signInOf({ id: "q2", category: "captcha", signIn: { ways: ["password"], providers: [] } })).toBeNull();
     expect(signInOf(null)).toBeNull();

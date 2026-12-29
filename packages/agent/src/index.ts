@@ -31,6 +31,7 @@ export {
   signInAsk,
   SignInAskSchema,
   signInHasForm,
+  identifierLabel,
   signInLoginProviders,
   providerSite,
   providerOfSite,

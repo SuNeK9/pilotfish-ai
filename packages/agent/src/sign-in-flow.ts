@@ -162,6 +162,17 @@ export const SEND_CODE_CONTROL =
 /** Whether a control's name says it sends or resends a sign-in code. */
 export const sendsCode = (name: string): boolean => SEND_CODE_CONTROL.test(name);
 
+const CODE_INSTEAD = /\b(?:use|with|via|using|by)\s+(?:\w+[- ]){0,3}(?:code|otp|passcode)\b/i;
+/**
+ * A control on a page asking for a password that signs in with a one-time code instead ("Get an OTP on your phone",
+ * "Email me a code", "Sign in with a code"): never one for a forgotten password, an app's or a QR code, or a resend.
+ */
+export function codeInsteadControl(name: string): boolean {
+  if (!/\b(?:otp|code|passcode|one[- ]time)\b/i.test(name)) return false;
+  if (/\b(?:forgot\w*|reset|recover\w*|trouble|re-?send|again|authenticator|app|qr|pass ?key|recovery|backup|promo|coupon|gift|referral|postal|zip|invite)\b/i.test(name)) return false;
+  return sendsCode(name) || CODE_INSTEAD.test(name);
+}
+
 /** The site's own words that its code or link is no longer good: then, and only then, a new one may be asked for. */
 export const CODE_EXPIRED = /\b(?:code|otp|one[- ]time password|passcode|link)\b[^.!?\n]{0,40}\b(?:has |have |is )?(?:expired|timed out|no longer valid)\b|\bexpired (?:code|otp|link)\b|\b(?:request|get) a new (?:code|otp|link)\b/i;
 

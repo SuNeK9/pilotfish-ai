@@ -80,8 +80,8 @@ import {
   type SignupDetails,
   type SolveChallenge,
 } from "./interventions.js";
-import { asksForCode, asksSignInNumber, dialCodeIn, fitPhone, isAuthPath, looksLikePhone, providerSite, readSignIn, SIGN_IN_WAY_USED_UP, signInHasForm, signInHowWords, signInPreference, signInUnclear, signsInThemselves, namesProvider, type SignInSeen, type SignInWay } from "./sign-in.js";
-import { chooseSignInMethod, CODE_EXPIRED, fieldTakes, IDENTIFIER_PLACEHOLDER, identifierFits, identifierMismatch, NEXT_CONTROL, NOT_NEXT, greetsSomeone, onePageOfEachKind, OTHER_WAYS, SECRET_NAME, sendsCode, SignInFlows, takesWords, unresolvedPlaceholders, wayControl, wordsIdentifier, type FieldTakes, type IdentifierKind } from "./sign-in-flow.js";
+import { asksForCode, asksSignInDetails, signInFields, dialCodeIn, fitPhone, isAuthPath, looksLikePhone, providerSite, readSignIn, SIGN_IN_WAY_USED_UP, signInHasForm, signInHowWords, signInPreference, signInUnclear, signsInThemselves, namesProvider, type SignInSeen, type SignInWay } from "./sign-in.js";
+import { asksAccountIdentifier, chooseSignInMethod, CODE_EXPIRED, codeInsteadControl, fieldTakes, IDENTIFIER_PLACEHOLDER, identifierFits, identifierMismatch, NEXT_CONTROL, NOT_NEXT, greetsSomeone, onePageOfEachKind, OTHER_WAYS, SECRET_NAME, sendsCode, SignInFlows, takesWords, unresolvedPlaceholders, wayControl, wordsIdentifier, type FieldTakes, type IdentifierKind } from "./sign-in-flow.js";
 import { failureLines, isRetryLabel, RepeatFailures, repeatFailureNudge } from "./repeat-failure.js";
 import type { ElementHandle, InterruptInput, Interruption } from "@pilotfish/perception";
 
@@ -627,7 +627,7 @@ export interface AgentOptions {
    * broker as these placeholders: a sign-in question for the site is not asked again; the run types them (a code login
    * by the harness itself) and asks only for a new code.
    */
-  givenLogins?: Array<{ site: string; way: "password" | "phone" | "email"; names: string[]; firstStep?: boolean }>;
+  givenLogins?: Array<{ site: string; way: "password" | "phone" | "email"; names: string[]; firstStep?: boolean; username?: boolean }>;
   /**
    * Provider sites ("google.com") whose saved login the person wants asked about first: at a "Continue with Google"
    * sign-in the run uses it only when they pick it on the sign-in question, or their words name that provider. The
@@ -1371,6 +1371,51 @@ export function narration(text: string): string {
   return (m ? text.slice(0, m.index) : text).trim();
 }
 
+/**
+ * An `ask_user` call as the person may see it. A model sometimes writes the call's other arguments as text inside
+ * `question` (a `questions` parameter tag with its JSON): they are put back where they belong when they can be read, and
+ * what is left of the markup never reaches the person (29 Dec, live: a question card titled with the tag and the JSON).
+ */
+export function askInput(input: Record<string, unknown>): Record<string, unknown> {
+  const text = typeof input["question"] === "string" ? input["question"] : "";
+  const given = Array.isArray(input["questions"]) ? (input["questions"] as Array<Record<string, unknown>>) : [];
+  if (!TOOL_MARKUP.test(text) && !given.some((q) => TOOL_MARKUP.test(String(q?.["question"] ?? "")))) return input;
+  const params = new Map<string, string>();
+  for (const m of text.matchAll(/<(?:[a-z]+:)?parameter\s+name="([a-z_]+)"[^>]*>([\s\S]*?)(?=<\/?(?:[a-z]+:)?(?:parameter|invoke|function_calls|tool_use|tool_call)\b|$)/gi)) params.set(m[1]!.toLowerCase(), m[2]!.trim());
+  const clean = (t: unknown) => narration(String(t ?? ""));
+  type Field = { question: string; options?: string[] };
+  const field = (q: unknown): Field | null => {
+    const o = (q && typeof q === "object" ? q : { question: q }) as Record<string, unknown>;
+    const question = clean(o["question"]);
+    return question ? { question, ...(Array.isArray(o["options"]) && o["options"].length ? { options: o["options"].map(clean).filter(Boolean) } : {}) } : null;
+  };
+  let written: unknown[] = [];
+  const json = params.get("questions") ?? "";
+  try {
+    const v: unknown = JSON.parse(json);
+    if (Array.isArray(v)) written = v;
+  } catch {
+    // Cut short or not quite JSON: the questions themselves, as far as they can be read.
+    written = [...json.matchAll(/"question"\s*:\s*("(?:[^"\\]|\\.)*")/g)].map((m) => {
+      try {
+        return { question: JSON.parse(m[1]!) as string };
+      } catch {
+        return null;
+      }
+    });
+  }
+  let fields = (given.length ? given : written).map(field).filter((f): f is Field => !!f);
+  let question = narration(text) || clean(params.get("question"));
+  // One question and no line over it: that is the question.
+  if (!question && fields.length === 1) {
+    question = fields[0]!.question;
+    if (!fields[0]!.options) fields = [];
+  }
+  const { questions: _dropped, ...rest } = input;
+  const kind = input["kind"] ?? params.get("kind");
+  return { ...rest, question, ...(fields.length ? { questions: fields } : {}), ...(kind && ToolInputs.ask_user.shape.kind.safeParse(kind).success ? { kind } : {}) };
+}
+
 /** Words of a place too common to tell one place from another (`placeShown`). */
 const PLACE_COMMON = new Set("home work office address flat house road street lane near main cross block floor tower apartment apartments layout colony nagar sector phase india bengaluru bangalore city area".split(" "));
 /** A page's line saying where it delivers, with what follows it: "10 mins Delivery to shreyas comforts, 264, …". */
@@ -1612,6 +1657,8 @@ export interface GivenSignIn {
   providerSite?: string;
   /** A phone or email given as the first step of an email-or-username-first sign-in: what comes next is the site's. */
   firstStep?: boolean;
+  /** With `firstStep`: a username, neither a phone nor an email (`way` is then "email": the field that takes it is found alike). */
+  username?: boolean;
 }
 /** Steps a leg must have left to open the options its result named but did not check (`uncheckedNote`). */
 export const OPTIONS_STEPS = 6;
@@ -2414,7 +2461,7 @@ export class Agent {
     }
     for (const g of opts.givenLogins ?? []) {
       const site = siteOf(g.site) || g.site;
-      if (!this.givenSignIn.has(site) && g.names.length) this.givenSignIn.set(site, { way: g.way, names: [...g.names], told: 0, ...(g.firstStep ? { firstStep: true } : {}) });
+      if (!this.givenSignIn.has(site) && g.names.length) this.givenSignIn.set(site, { way: g.way, names: [...g.names], told: 0, ...(g.firstStep ? { firstStep: true } : {}), ...(g.username ? { username: true } : {}) });
     }
     // The connector check's data, as if this executor had read it: the end check sees it, though no page of it was open.
     // The connector check's data, as the site_tool call keeps its own: hidden secrets first, then a read for the end check
@@ -5201,7 +5248,7 @@ export class Agent {
       if (!pick.field) return pick.other ? { mismatch: pick.other } : null;
       const typed = await this.harnessStep("type", { ref: pick.field.ref!, text: `{{${name}}}` }, look.snap);
       if (typed.isError) return null;
-      did.push(`typed {{${name}}} into the ${kind === "phone" ? "phone number" : "email"} field`);
+      did.push(`typed {{${name}}} into the ${kind === "phone" ? "phone number" : this.givenSignIn.get(site)?.username ? "username" : "email"} field`);
       const after = this.lastSnapshot ?? look.snap;
       const send = this.sendControlFor(after, pick.field.ref!);
       pressedAt = Date.now();
@@ -5219,10 +5266,87 @@ export class Agent {
     const question = `Enter the code ${site} sent to sign in. ${clip(reason, 120)}`;
     const code = (await this.askCodeOnPage(question)) ?? (this.codeFieldRefs(this.lastSnapshot).size || readSignIn(this.lastSnapshot?.nodes ?? []).codeStep ? await this.askCodeAndFill(question) : null);
     if (code) return { ...code, content: prefixContent(lead, code.content) };
+    // The page asks for a password next and has a button for a code instead: the code, with nothing to remember.
+    const instead = await this.codeInstead(site, reason);
+    if (instead) return { ...instead, content: prefixContent(lead, instead.content) };
     // No code step (a page that asks for a password next, an error under the field): the model reads the page.
     const brief = `${lead}No code step showed after it. ${this.givenBrief(site, readSignIn((this.lastSnapshot ?? prev)?.nodes ?? []))}`;
     if (pressed) return { ...pressed, content: prefixContent(brief, pressed.content) };
     return await this.withEvidence(async () => undefined, "ask_user: login", () => brief, { settle: false });
+  }
+
+  /**
+   * The email or phone the person gave first is in, and the page now asks for a password with a button that sends a code
+   * instead ("Get an OTP on your phone"): the harness presses it, once a site in a run, and asks only for the code, the
+   * way with nothing to remember. Not when their words chose a password, nor for a username, nor once a way by code was
+   * said to be used up. Null: no such button, or it led to no code step (the password is then asked). 29 Dec, a real run.
+   */
+  private async codeInstead(site: string, reason: string): Promise<ToolOutcome | null> {
+    const given = this.givenSignIn.get(site);
+    if (!given?.firstStep || given.username || (given.way !== "phone" && given.way !== "email")) return null;
+    if (!this.enabled.has("click") || !this.opts.interruptions || this.usedUpTold.has(site) || this.flows.pending(site) || this.flows.wasAnswered(site, "code_instead")) return null;
+    if (signInPreference([this.opts.personWords ?? ownWordsOf(this.runTask)]) === "password") return null;
+    const look = await this.signInLook();
+    if (look.state !== "known" || siteOf(safeHost(look.snap.url)) !== site || !readSignIn(look.snap.nodes).ways.includes("password")) return null;
+    // Still the identifier's own step (its box empty): not there yet.
+    const id = this.identifierField(look.snap, given.way).field;
+    if (id && !id.value?.trim()) return null;
+    const offers = look.snap.nodes.filter((n) => n.ref && n.visible && isPressable(n) && codeInsteadControl(Agent.controlWords(n)));
+    const kind = given.way === "phone" ? /\b(?:phone|mobile|sms|text|otp)\b/i : /\be-?mail\b/i;
+    const ctl = offers.find((n) => kind.test(Agent.controlWords(n))) ?? offers[0];
+    if (!ctl) return null;
+    this.flows.answered(site, "code_instead");
+    const name = clip(Agent.controlWords(ctl), 40);
+    const from = Date.now();
+    const pressed = await this.harnessStep("click", { ref: ctl.ref! }, look.snap);
+    if (pressed.isError) return null;
+    const lead = `The page asked for a password and offers a code instead: the harness pressed "${name}". `;
+    if ((this.codeGivenAt.get(site) ?? 0) >= from) return { ...pressed, content: prefixContent(lead, pressed.content) };
+    const question = `Enter the code ${site} sent to sign in. ${clip(reason, 120)}`;
+    const code = (await this.askCodeOnPage(question)) ?? (this.codeFieldRefs(this.lastSnapshot).size || readSignIn(this.lastSnapshot?.nodes ?? []).codeStep ? await this.askCodeAndFill(question) : null);
+    return code ? { ...code, content: prefixContent(lead, code.content) } : null;
+  }
+
+  /**
+   * Sign-in details asked for while the page shows no sign-in (a home page): sent back once a site, to open the sign-in
+   * first. The question then carries what that page takes, instead of asking the person how they sign in.
+   */
+  private async signInPageFirst(): Promise<ToolOutcome | null> {
+    const site = siteOf(safeHost(this.page.url));
+    if (!site || isAuthPath(safePath(this.page.url)) || this.flows.wasAnswered(site, "open_sign_in") || this.givenSignIn.has(site)) return null;
+    const look = await this.signInLook();
+    if (look.state !== "known") return null;
+    const seen = readSignIn(look.snap.nodes);
+    if (!signInUnclear(seen) || seen.codeStep || look.result.blocking) return null;
+    this.flows.answered(site, "open_sign_in");
+    this.note("ask_user: not asked");
+    return {
+      isError: false,
+      halt: true,
+      summary: "ask_user: not asked (no sign-in page open)",
+      content: `Not asked yet: this page shows no sign-in form. Open ${site}'s own sign-in (its "Log in" / "Sign in" button), then call ask_user with kind "login" there: the person is asked once, for exactly what that page takes, and it is typed for you.`,
+    };
+  }
+
+  /** The email, phone or username the person gave for `site` in this run with no password (`givenSignIn`), else undefined. */
+  private givenId(site: string): string | undefined {
+    const g = this.givenSignIn.get(site);
+    return g && (g.way === "phone" || g.way === "email") ? this.secrets.personId(g.names[0]!) : undefined;
+  }
+
+  /**
+   * A phone number or email the person gave in answer to a plain question about their account or signing in: kept as the
+   * site's sign-in, as one given on the form is, so no form asks for it again; the model reads its placeholder. Returns
+   * the answer as the model may see it.
+   */
+  private keepGivenId(question: string, answer: string): string {
+    const site = siteOf(safeHost(this.page.url));
+    if (!site || this.givenSignIn.has(site) || !(asksSignInDetails(question) || asksAccountIdentifier(question))) return answer;
+    const id = wordsIdentifier(`Sign in with my number: ${answer}`);
+    if (!id) return answer;
+    const name = this.secrets.addIdentifier(site, id.value, id.kind);
+    this.givenSignIn.set(site, { way: id.kind, names: [name], told: 0, firstStep: true });
+    return this.secrets.scrub(answer);
   }
 
   /**
@@ -6130,6 +6254,8 @@ export class Agent {
           return ok(this.secrets.scrub(result), "extract");
         }
         case "ask_user": {
+          input = askInput(input);
+          if (!String(input["question"] ?? "").trim() && !(input["questions"] as unknown[] | undefined)?.length) return err("The question came out empty (its arguments were written as text). Call ask_user again: the question in `question`, several things in `questions`.");
           // A step only the person can take in the browser: handed over as one (never sorted, never turned into a text question).
           if (input["kind"] === "control") return await this.askControl(String(input["question"]));
           // Linking another service's wallet or account to pay with, during this site's payment, is a step of the payment
@@ -6137,10 +6263,22 @@ export class Agent {
           // put to the person as the site's saved sign-in having expired, and the site's profile marked signed out).
           if ((input["kind"] === "login" || input["kind"] === "code" || !input["kind"] || input["kind"] === "question") && this.linksOtherAccount()) return await this.askPay(String(input["question"]));
           if (input["kind"] === "login") return await this.askLogin(String(input["question"]));
-          // The phone number to sign in with, asked as a question or a code: the sign-in hand-off takes it (as a placeholder,
-          // on the person's sign-in form), then the texted code comes as a code.
-          if ((!input["kind"] || input["kind"] === "question" || input["kind"] === "code") && this.opts.onIntervention && asksSignInNumber(String(input["question"]), isAuthPath(safePath(this.page.url)))) {
-            return await this.askLogin(String(input["question"]));
+          // What signing in takes (the phone number, the email, a password), asked as a question or a code: the sign-in
+          // hand-off takes it (as a placeholder, on the person's sign-in form), then the texted code comes as a code. In a
+          // form of several things, only its other fields are asked here. Before a sign-in page shows, it is opened first:
+          // the form asks what that page takes and nothing else.
+          let signInApart = "";
+          if ((!input["kind"] || input["kind"] === "question" || input["kind"] === "code") && this.opts.onIntervention) {
+            const onAuth = isAuthPath(safePath(this.page.url));
+            const asked = String(input["question"]);
+            const fields = Array.isArray(input["questions"]) ? (input["questions"] as Array<{ question?: unknown }>) : [];
+            const mine = signInFields(asked, fields.map((f) => String(f.question ?? "")), onAuth);
+            const all = fields.length ? mine.every(Boolean) : asksSignInDetails(asked, onAuth);
+            if (all) return (await this.signInPageFirst()) ?? (await this.askLogin(asked.trim() || String(fields[0]?.question ?? "")));
+            if (mine.some(Boolean)) {
+              input = { ...input, questions: fields.filter((_f, i) => !mine[i]) };
+              signInApart = `\n(The sign-in details were left out: open ${siteOf(safeHost(this.page.url)) || "the site"}'s sign-in page and call ask_user with kind "login" there; it asks only what that page takes.)`;
+            }
           }
           if (input["kind"] === "signup") return await this.askSignup(String(input["question"]));
           if (input["kind"] === "passkey") return await this.askPasskey(String(input["question"]));
@@ -6225,7 +6363,7 @@ export class Agent {
             if (!answer) return ok("The user did not answer. Proceed without this information or finish with success=false.", "ask_user");
             // A field the person left empty is theirs to leave: not asked again (11 Nov live check: it was, at once).
             const left = /\(leave this blank\)/.test(answer) ? `\n(A field answered "(leave this blank)" the person left empty on purpose: leave it blank, or skip it if the form allows, and do not ask for it again.)` : "";
-            return { ...ok(`User answered:\n${answer}${left}`, "ask_user"), answered: { question: this.secrets.scrub([intro, ...many.map((m) => m.label)].filter(Boolean).join(" | ")), answer: this.secrets.scrub(answer) } };
+            return { ...ok(`User answered:\n${this.keepGivenId([intro, ...many.map((m) => m.label)].join("\n"), answer)}${left}${signInApart}`, "ask_user"), answered: { question: this.secrets.scrub([intro, ...many.map((m) => m.label)].filter(Boolean).join(" | ")), answer: this.secrets.scrub(answer) } };
           }
           // A free-form question reaches the person only when it is theirs to answer. KBB (31 Oct): the executor,
           // with no screenshot tools, asked them to look at the kbb.com tab ("This is only a status note; reply
@@ -6278,7 +6416,7 @@ export class Agent {
           }
           // Only here, a free-form answer the model reads as it is, does the step carry the question and the answer: the
           // action log a model taking the run over is handed keeps them (a code above, a sign-in or a sign-up never).
-          return { ...ok(`User answered: ${answer}`, "ask_user"), answered: { question: this.secrets.scrub(String(input["question"])), answer: this.secrets.scrub(answer) } };
+          return { ...ok(`User answered: ${this.keepGivenId(String(input["question"]), answer)}`, "ask_user"), answered: { question: this.secrets.scrub(String(input["question"])), answer: this.secrets.scrub(answer) } };
         }
         case "done": {
           // A held download or the traffic limit is being put to the person: their answer comes first.
@@ -8900,7 +9038,7 @@ export class Agent {
   ): Promise<
     | { kind: "skipped"; waitedMs: number }
     | { kind: "cleared"; snap: Snapshot; waitedMs: number; code: boolean }
-    | { kind: "code_login"; identifier: string; channel: "sms" | "email"; firstStep?: true; waitedMs: number }
+    | { kind: "code_login"; identifier: string; channel: "sms" | "email"; firstStep?: true; username?: true; waitedMs: number }
     | { kind: "declined"; reason?: string; waitedMs: number }
     | { kind: "still_there"; waitedMs: number; verified: boolean }
     | { kind: "ended"; snap: Snapshot; result: Interruption; waitedMs: number }
@@ -9006,7 +9144,7 @@ export class Agent {
       // Any other hand-off treats them as "done" and checks the page.
       if (res.status === "credentials" && acceptCredentials) return { kind: "credentials", username: res.username, password: res.password, ...(res.provider ? { provider: res.provider } : {}), waitedMs: Date.now() - t0 };
       if (res.status === "resend" && acceptResend) return { kind: "resend", waitedMs: Date.now() - t0 };
-      if (res.status === "code_login" && acceptCodeLogin) return { kind: "code_login", identifier: res.identifier, channel: res.channel, ...(res.firstStep ? { firstStep: true as const } : {}), waitedMs: Date.now() - t0 };
+      if (res.status === "code_login" && acceptCodeLogin) return { kind: "code_login", identifier: res.identifier, channel: res.channel, ...(res.firstStep ? { firstStep: true as const } : {}), ...(res.username ? { username: true as const } : {}), waitedMs: Date.now() - t0 };
       if (res.status === "signup" && acceptCredentials) return { kind: "signup", email: res.email, password: res.password, ...(res.name ? { name: res.name } : {}), waitedMs: Date.now() - t0 };
       // How the person signs in, for a sign-in whose ways could not be read: the caller has the model find that way.
       if (res.status === "how" && acceptHow) return { kind: "how", text: signInHowWords(res.text), waitedMs: Date.now() - t0 };
@@ -9231,7 +9369,7 @@ export class Agent {
     // What the sign-in offers, read from this one document (nothing when it could not be read: the person is then
     // asked how they sign in, never shown a guessed form). The page's words are scrubbed like anything else of it.
     const seen = kind === "login" ? readSignIn(nodes) : null;
-    let signIn: SignInSeen | null = seen ? { ways: seen.ways, providers: seen.providers, ...(seen.pageWords ? { pageWords: this.secrets.scrub(seen.pageWords) } : {}), ...(seen.choices?.length ? { choices: seen.choices.map((c) => this.secrets.scrub(c)) } : {}) } : null;
+    let signIn: SignInSeen | null = seen ? { ways: seen.ways, providers: seen.providers, ...(seen.pageWords ? { pageWords: this.secrets.scrub(seen.pageWords) } : {}), ...(seen.choices?.length ? { choices: seen.choices.map((c) => this.secrets.scrub(c)) } : {}), ...(seen.takes ? { takes: seen.takes } : {}) } : null;
     // Nothing of the sign-in read on this page (its form not drawn yet, a page in between), but runs before saw how the
     // site signs in: that way's form, not a box asking the person how they sign in. 1 Dec, a real run: the site's notes
     // said "a phone number, then a code by text", the page was read as nothing, the person was asked "How do you sign
@@ -9263,6 +9401,7 @@ export class Agent {
         ...(signIn ? { signIn } : {}),
         ...(kind === "login" ? (skipped ? { afterSkip: true } : { acceptsSkip: true }) : {}),
         ...(kind === "login" && pageDialCode(nodes) ? { dialCode: pageDialCode(nodes)! } : {}),
+        ...(kind === "login" && signIn?.ways.includes("password") && this.givenId(siteOf(host)) ? { given: this.givenId(siteOf(host))! } : {}),
       },
       start?.input ?? ({} as InterruptInput),
       before,
@@ -9302,11 +9441,11 @@ export class Agent {
       // A phone number (or email) to sign in with a one-time code, no password: a placeholder scoped to this site,
       // typed by the model; the code the site then sends is asked of the person (or read from their inbox).
       const site = siteOf(host);
-      const what = out.channel === "sms" ? "phone" : "email";
-      const name = this.secrets.addIdentifier(site, out.identifier, what);
+      const what = out.channel === "sms" && !out.username ? "phone" : "email";
+      const name = this.secrets.addIdentifier(site, out.identifier, out.username ? "username" : what);
       event("credentials", out.waitedMs);
       this.signingIn.set(site, { by: "person", typed: true });
-      this.givenSignIn.set(site, { way: what, names: [name], told: 0, ...(out.firstStep ? { firstStep: true } : {}) });
+      this.givenSignIn.set(site, { way: what, names: [name], told: 0, ...(out.firstStep ? { firstStep: true } : {}), ...(out.username ? { username: true } : {}) });
       this.flows.answered(site, "identifier");
       // The harness types it, presses send once and asks for the code (the model never re-asks or re-sends).
       const by = await this.codeLoginByHarness(site, name, what, reason).catch(() => null);
@@ -9319,7 +9458,7 @@ export class Agent {
         if (!this.flows.wasAnswered(site, "mismatch")) {
           this.flows.answered(site, "mismatch");
           this.givenSignIn.delete(site);
-          return await this.askLogin(`${site} asks for ${takesWords(by.mismatch)}, not the ${what === "phone" ? "phone number" : "email"} you gave. ${clip(reason, 120)}`);
+          return await this.askLogin(`${site} asks for ${takesWords(by.mismatch)}, not the ${what === "phone" ? "phone number" : out.username ? "username" : "email"} you gave. ${clip(reason, 120)}`);
         }
       } else if (by) return by;
       return await this.withEvidence(async () => undefined, label, () => this.givenBrief(site, readSignIn((this.lastSnapshot ?? before).nodes)), { settle: false });
@@ -9441,7 +9580,8 @@ export class Agent {
     if (!given || given.told >= 2) return null;
     // The first step of an email-or-username-first sign-in was given, and the page now asks for a password: the question
     // goes out at once, asking only for the password (the host knows the identifier), never the identifier again.
-    if (given.firstStep && (given.way === "phone" || given.way === "email") && seen.ways.includes("password") && !(known && this.identifierField(known.snap, given.way).field)) return null;
+    // A code to the phone or email they gave comes before a password, when the page has a button for one.
+    if (given.firstStep && (given.way === "phone" || given.way === "email") && seen.ways.includes("password") && !(known && this.identifierField(known.snap, given.way).field)) return await this.codeInstead(site, reason);
     // A phone number or an email given for a code: the harness types it into the field that takes it (nothing typed
     // again while its code is on its way) and asks only for the code. A form that takes only another kind (an email
     // form, a phone given) gets one question for that, said beside it.
@@ -9449,7 +9589,7 @@ export class Agent {
       const pick = this.identifierField(known.snap, given.way);
       if (!pick.field && pick.other && !this.flows.pending(site)) {
         this.givenSignIn.delete(site);
-        return `${site} asks for ${takesWords(pick.other)}, not the ${given.way === "phone" ? "phone number" : "email"} given before.`;
+        return `${site} asks for ${takesWords(pick.other)}, not the ${given.way === "phone" ? "phone number" : given.username ? "username" : "email"} given before.`;
       }
       if (pick.field || this.flows.pending(site)) {
         given.told++;
@@ -9575,8 +9715,8 @@ export class Agent {
     if (g.firstStep) {
       // The first step of an email-or-username-first sign-in: no code is promised; the site's next page decides.
       return (
-        `The person gave their ${phone ? "phone number" : "email address"} for ${site}'s sign-in, which asks for it first. Type {{${name}}} into the email / phone / username field (the value stays hidden from you) and continue. ${where} ` +
-        `Then do what the page asks next: for a code, call ask_user with kind "code"; for a password, call ask_user with kind "login" (only the password is asked; never type one of your own); for an approval on their phone or another device, call ask_user with kind "login" saying so. Do not ask for the ${phone ? "number" : "address"} again.${later}`
+        `The person gave their ${phone ? "phone number" : g.username ? "username" : "email address"} for ${site}'s sign-in, which asks for it first. Type {{${name}}} into the email / phone / username field (the value stays hidden from you) and continue. ${where} ` +
+        `Then do what the page asks next: for a code, call ask_user with kind "code"; for a password, call ask_user with kind "login" (only the password is asked; never type one of your own); for an approval on their phone or another device, call ask_user with kind "login" saying so. Do not ask for the ${phone ? "number" : g.username ? "username" : "address"} again.${later}`
       );
     }
     const lacks = !!seen && !signInUnclear(seen) && !seen.ways.includes(phone ? "phone_code" : "email_code") && !seen.ways.includes("identifier_first");
