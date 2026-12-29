@@ -1519,6 +1519,8 @@ export interface RunShared {
   checked?: CheckedOnSite;
   /** The person held back a final step in this run (`HeldBack`): nothing sends the run on past it. */
   heldBack?: HeldBack;
+  /** What the harness itself saw and opened while looking for a site's other sign-in (`lookElsewhere`): facts for the end check. */
+  signInFacts?: string[];
   /** What the person was asked and answered in this run (the planner's questions before the start too): `answeredBefore`. */
   answered?: Array<{ question: string; answer: string }>;
   /**
@@ -5032,6 +5034,17 @@ export class Agent {
     this.note("ask_user");
     const why = `Not asked yet: this sign-in page takes only ${takesWords(pick.other)}, and the login held for ${host} is ${takesWords(kind)} ({{${held[0]!.name}}}). `;
     const walk = await this.walkToSignIn(snap, kind).catch(() => ({ looked: [] as string[] }));
+    if ("control" in walk) {
+      // The end check sees the last page and the model's steps: without this, pages the harness opened read as the run
+      // wandering off, and a person signed in all along as a sign-in never shown (29 Dec, a live run failed so).
+      const opened = `Looking for ${site}'s sign-in, the system itself (not the executor) opened ${site}'s own pages and stopped on ${walk.on}; it changed nothing there.`;
+      const saw = walk.form
+        ? ` It opened the sign-in form there ("${walk.control}").`
+        : walk.greeting
+          ? ` That page, fully loaded, showed "${walk.greeting}" and no log-in control: the person was signed in to ${site} already, so no sign-in step was needed.`
+          : ` Its log-in control went away as the page finished loading; no greeting was seen.`;
+      (this.shared.signInFacts ??= []).push(opened + saw);
+    }
     // None found: back to the page that asked, where the person's answer goes.
     if (!("control" in walk) && this.page.url !== snap.url) await this.harnessStep("navigate", { url: snap.url }, this.lastSnapshot ?? snap);
     // The site's own button opens this very page: there is no other sign-in, so the person is asked here and now.
@@ -5041,7 +5054,7 @@ export class Agent {
       "control" in walk
         ? walk.form
           ? `The harness opened ${site}'s other sign-in ("${walk.control}" on ${walk.on}), whose form takes ${takesWords(kind)}: type {{${held[0]!.name}}} there and send it. Do not go back to ${snap.url}.`
-          : `${walk.on} looks signed in already (${walk.control}): look whether it shows the person's account. If it does, the sign-in is done; if not, call ask_user with kind "login" again.`
+          : `${walk.on} looks signed in already (${walk.control}): the harness opened this page itself while looking for the sign-in, and typed nothing. Look whether it shows the person's account. If it does, the person is signed in and the sign-in is done, with nothing to type; if not, call ask_user with kind "login" again.`
         : `A site can have more than one sign-in, and this page may not be the one its own buttons open. ${walk.looked.length ? `The harness looked for a "Login" or "Sign in" control on ${walk.looked.join(", ")} and saw none; it may be in a menu there, or on a page of what ${site} offers (a listing, a product).` : `Look on ${site}'s own pages: its home page, its menu, a page of what it offers (a listing, a product).`} ` +
           `If you find it and its form takes ${takesWords(kind)}, sign in there; do not guess an address. If two or three more looks show none, call ask_user with kind "login" again and the person is asked.`;
     return await this.withEvidence(async () => undefined, "ask_user: login (another sign-in looked for)", () => this.secrets.scrub(why + what), { settle: false });
@@ -5053,7 +5066,7 @@ export class Agent {
    * all. Links in view only, never a sign-in address, another host or a way out. `control` with `form`: that form is
    * open. Without `form`: the page shows someone signed in (`control` says how). `same`: the site's own control leads back to the page the walk began on.
    */
-  private async walkToSignIn(from: Snapshot, kind: IdentifierKind): Promise<{ looked: string[] } | { same: true } | { control: string; on: string; form: boolean }> {
+  private async walkToSignIn(from: Snapshot, kind: IdentifierKind): Promise<{ looked: string[] } | { same: true } | { control: string; on: string; form: boolean; greeting?: string }> {
     const looked: string[] = [];
     if (!this.enabled.has("navigate") || !this.enabled.has("click") || !this.opts.interruptions) return { looked };
     const start = new URL(from.url);
@@ -5071,7 +5084,7 @@ export class Agent {
       const greeting = (at: Snapshot) => at.nodes.map((n) => (n.visible ? (n.name || n.text || "").trim() : "")).find((t) => t && greetsSomeone(t));
       const hello = !control && greeting(snap);
       if (!control && this.loginControlOn(snap, kind)) return { same: true };
-      if (hello) return { control: `it shows "${clip(hello, 40)}"`, on: this.page.url, form: false };
+      if (hello) return { control: `it shows "${clip(hello, 40)}"`, on: this.page.url, form: false, greeting: clip(hello, 40) };
       if (control && pressed < 2) {
         // A page can draw "Login" before it knows who is signed in: let it finish, and look again.
         const loaded = Date.now() + SIGNED_IN_DRAW_MS;
@@ -5080,7 +5093,10 @@ export class Agent {
         const on = this.page.url;
         snap = await captureSnapshot(this.page, { viewportBand: 1, previous: snap }).catch(() => snap);
         control = this.loginControlOn(snap, kind, start);
-        if (!control) return { control: `its "${clip(name, 40)}" went away as the page finished loading`, on, form: false };
+        if (!control) {
+          const now = this.loginControlOn(snap, kind) ? undefined : greeting(snap);
+          return { control: `its "${clip(name, 40)}" went away as the page finished loading${now ? `, and it shows "${clip(now, 40)}"` : ""}`, on, form: false, ...(now ? { greeting: clip(now, 40) } : {}) };
+        }
         pressed++;
         const r = await this.harnessStep("click", { ref: control.ref }, snap);
         if (!r.isError && this.identifierField((await this.signInLook()).snap, kind).field) return { control: clip(name, 40), on, form: true };
