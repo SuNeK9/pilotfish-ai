@@ -74,7 +74,7 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
   const log: string[] = [];
   const posts: Array<{ path: string; body: Record<string, string> }> = [];
   /** The site's codes: each send makes a new one and cancels the one before (a resend pressed twice burns the first). */
-  const site = { sends: 0, code: "", signedIn: false, loc: false };
+  const site = { sends: 0, code: "", signedIn: false, loc: false, ended: false };
   const newCode = () => (site.code = String(240000 + ++site.sends * 1111).slice(0, 6));
   const page = (title: string, body: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><main style="width:480px;margin:40px auto">${body}</main></body></html>`;
   const read = (req: IncomingMessage) =>
@@ -86,7 +86,7 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
   const reset = () => {
     log.length = 0;
     posts.length = 0;
-    Object.assign(site, { sends: 0, code: "", signedIn: false, loc: false });
+    Object.assign(site, { sends: 0, code: "", signedIn: false, loc: false, ended: false });
   };
 
   beforeAll(async () => {
@@ -174,11 +174,16 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
           return html(page("Your Account", `<a href="/id">Hello, sign in<br>Account &amp; Lists</a><h1>Your Account</h1><p><a href="/orders">Your Orders</a></p><p><a href="/security">Login &amp; security: edit login, name and mobile number</a></p><p><a href="/seller">Your seller account</a></p><p><a href="/close">Close your account</a></p>`));
         // Signed in everywhere but on the security page, which asks again.
         case "/me":
+          res.setHeader("cache-control", "no-store");
+          if (site.ended) return go("/me/billing");
           return html(page("Shop", `<header><a href="/me">Hello, Ada</a></header><h1>Your account</h1><p>Member: Grace Hopper</p><a href="/me/security">Login and security</a>`));
         // Greets the account it remembers, signed out: the sign-in is still offered.
         case "/both":
           return html(page("Shop", `<header>Hello, Ada <a href="/login">Sign in</a></header><h1>Desks</h1>`));
+        case "/me/out":
+          return html(page("Shop", `<header><a href="/login">Sign in</a></header><h1>Desks</h1><p>Oak desk</p>`));
         case "/me/security":
+        case "/me/billing":
           return html(page("Sign in", `<h1>Sign in</h1><form method="post" action="/me/security"><label>Email <input name="email" type="email"></label><label>Password <input name="password" type="password"></label><button>Sign in</button></form>`));
         // The account remembered: a password box, a code instead of it, an approval on the phone, or on as a guest.
         case "/kept":
@@ -406,10 +411,10 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
       expect(asked).toEqual([]);
       const again = seen.filter((s) => /asks to sign in again for this page, but its other pages in this run showed the person signed in \("Hello, Ada"\)/.test(s));
       expect(again).toHaveLength(greeted ? 1 : 0);
-      expect(events.filter((e) => e.stillSignedIn)).toHaveLength(greeted ? 1 : 0);
-      // Met again: the usual sign-in note.
+      expect(events.filter((e) => e.stillSignedIn)).toHaveLength(greeted ? 2 : 0);
+      // Met again: the usual sign-in note, and still no lost session while the site shows the person signed in.
       expect(events.at(-1)).toMatchObject({ handled: "left_to_model" });
-      expect(events.at(-1)!.stillSignedIn).toBeUndefined();
+      expect(events.at(-1)!.stillSignedIn).toBe(greeted || undefined);
       await p.close();
     }
   }, 90_000);
@@ -442,6 +447,42 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
       await p.close();
     }
   }, 120_000);
+
+  it("whether the session is still there follows what the site shows, not how often it asks", async () => {
+    type Turn = Array<{ name: string; input: Record<string, unknown> }>;
+    const go = (path: string): Turn => [{ name: "navigate", input: { url: `${origin}${path}` } }];
+    const wait: Turn = [{ name: "wait", input: { seconds: 1 } }];
+    const end = (path: string) => () => ((site.ended = true), go(path));
+    const ask: Turn = [{ name: "ask_user", input: { kind: "login", question: "Please sign in." } }];
+    // Each sign-in met after /me greeted the person: whether their session is still there.
+    const cases: Array<[string, Array<Turn | (() => Turn)>, boolean[]]> = [
+      ["the same page looked at again", [go("/me/security"), wait, wait], [true, true, true]],
+      ["the page opened again", [go("/me/security"), go("/me"), go("/me/security")], [true, true]],
+      ["another page asks too", [go("/me/security"), go("/me/billing")], [true, true]],
+      ["the page that greeted them asks", [go("/me/security"), end("/me"), go("/me/security")], [true, false, false]],
+      ["a page offers signing in and greets nobody", [go("/me/out"), go("/me/security")], [false]],
+      ["signed in again after it ended", [end("/me"), () => ((site.ended = false), go("/me")), go("/me/security")], [false, true]],
+      ["ended, found when going back", [go("/me/security"), () => ((site.ended = true), ask)], [true, false]],
+    ];
+    for (const saved of [false, true])
+      for (const [what, turns, want] of cases) {
+        reset();
+        const p = await browser.newPage();
+        const still: boolean[] = [];
+        const { client, seen } = scripted((_s, turn) => {
+          const t = turn === 0 ? go("/me") : turns[turn - 1];
+          return typeof t === "function" ? t() : (t ?? done("Ada"));
+        });
+        await agentFor(p, client, {
+          ...(saved ? { secrets: { acct_user: { value: "ada@example.com", allowedHosts: ["127.0.0.1"] } } } : {}),
+          onIntervention: async () => ({ status: "cancel" as const }),
+          onStep: (e: { type: string; category?: string; stillSignedIn?: boolean }) => void (e.type === "interruption" && e.category === "login" && still.push(!!e.stillSignedIn)),
+        } as never).run("tell me the name on my account");
+        expect(still, `${what}, saved login ${saved}`).toEqual(want);
+        if (what.startsWith("ended,")) expect(seen.some((s) => /that session has ended/.test(s)), what).toBe(true);
+        await p.close();
+      }
+  }, 240_000);
 
   it("giving up because the one page asks again: sent there once; a finished answer, or no way to sign in, is taken as it is", async () => {
     const give = (success: boolean) => [{ name: "done", input: { success, result: "That page asks to sign in." } }];

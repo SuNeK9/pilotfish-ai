@@ -1109,7 +1109,7 @@ export type StepEvent =
        * its own sign-in buttons (`choices`, scrubbed), for the form under the result to offer.
        */
       signIn?: { ways: SignInWay[]; providers: string[]; choices?: string[] };
-      /** A sign-in asked by one page of a site whose other pages showed the person signed in: the session is not lost. */
+      /** A sign-in asked by a page of a site that still shows the person signed in on others (`stillShownIn`): the session is not lost. */
       stillSignedIn?: boolean;
     }
   | { type: "action"; name: ToolName; input: Record<string, unknown>; target?: TargetDesc; urlBefore: string; urlAfter: string; evidence?: ActionEvidence }
@@ -1599,6 +1599,8 @@ export interface RunShared {
   reaskLeft?: { site: string };
   /** The address of the page each `greeted` site last showed the person signed in on. */
   greetedAt?: Map<string, string>;
+  /** Sites showing the person signed in, by the page that last did, until one shows they are not (`stillShownIn`). */
+  shownIn?: Map<string, string>;
   /** An input action (a click, typing, a form, a page's own tool) was taken in this run: data read before it may be out of date. */
   acted?: boolean;
   /** Each site's sign-in in this run (the way chosen, the identifier typed, a code on its way): `SignInFlows`. */
@@ -2392,6 +2394,8 @@ export class Agent {
   private recentActions: string[] = [];
   /** The tool call being executed, for the loop rule's key (`loopKey`). */
   private callInput: Record<string, unknown> = {};
+  /** The address the system itself is opening (`reaskGuard`), for `shownInAsks`. */
+  private goingTo?: string;
   /** Where the run's actions ended and what they set: the loop and budget stall rules read it. */
   private readonly stalls = new StallTracker();
   /** The harness's notes to the model that fired in this leg, by kind (`fire`, sent as a `notes` event when it ends). */
@@ -5610,16 +5614,19 @@ export class Agent {
     this.shared.reask = undefined;
     // A sign-in drawn over the page that greets them is the same address: nothing to go back to.
     const there = () => this.page.url.split("#")[0] === r.back.split("#")[0];
+    const had = this.shared.shownIn?.has(r.site);
     const out = await this.withEvidence(
       async () => {
-        if (!there()) await this.page.goBack().catch(() => false);
+        this.goingTo = r.back;
+        // Loaded anew, not by Back: the browser's kept copy would greet them after the session has ended.
         if (!there()) await this.page.navigate(r.back);
       },
       `${name}: not done (still signed in)`,
       () =>
+        had && !this.shared.shownIn?.has(r.site) ? `Not done yet, and nobody was asked: the page of ${r.site} that showed the person signed in asks to sign in too, so that session has ended. Sign in as usual if the task needs it.` :
         `Not done, and nobody was asked: ${r.site} still has the person signed in, and only that one page asked again. The system went back to ${this.secrets.scrub(safePath(r.back))}, which shows them signed in. ` +
         `Does this page, or one already read, hold what the task asks? Then finish from them. Does only that one page hold it? Then open it again and sign in there: that now goes ahead, and is right. Never report the task as not possible because that page asks to sign in.`,
-    );
+    ).finally(() => (this.goingTo = undefined));
     return { ...out, halt: true };
   }
 
@@ -8155,10 +8162,31 @@ export class Agent {
     const site = siteOf(host);
     (this.shared.greeted ??= new Map()).set(site, words);
     if (snap.url) (this.shared.greetedAt ??= new Map()).set(site, snap.url);
+    if (snap.url && !stillSigningIn(snap.nodes)) (this.shared.shownIn ??= new Map()).set(site, snap.url);
     const told = (this.shared.greetedTold ??= new Set());
     if (!this.opts.onGreeted || told.has(site) || this.signingIn.has(site) || stillSigningIn(snap.nodes)) return;
     told.add(site);
     void Promise.resolve(this.opts.onGreeted({ site, host })).catch(() => undefined);
+  }
+
+  /**
+   * Whether the site still shows the person signed in, when one of its pages asks to sign in: a page of this run greeted
+   * them, and nothing since says otherwise. It says otherwise when that very page now asks to sign in itself
+   * (`shownInAsks`), or a page greets nobody and offers signing in: that session has ended. How often a page asks, or
+   * how many pages do, is no evidence (a settings page always asks): the host keeps the saved sign-in. 30 Dec, a real
+   * run: a 2 s wait on such a page read as a second ask, and the sign-in the run was using was marked expired.
+   */
+  private stillShownIn(category: string, host: string): { stillSignedIn?: true } {
+    return category === "login" && this.shared.shownIn?.has(siteOf(host)) ? { stillSignedIn: true } : {};
+  }
+
+  /** The page the run was opening is the one that showed the person signed in, and a sign-in came instead: signed out. */
+  private shownInAsks(site: string): void {
+    const page = (u: unknown) => (typeof u === "string" ? u.split("#")[0]!.replace(/\/$/, "") : "");
+    const was = page(this.shared.shownIn?.get(site));
+    if (!was || (page(this.goingTo ?? this.callInput["url"]) !== was && page(this.page.url) !== was)) return;
+    this.shared.shownIn?.delete(site);
+    this.shared.greeted?.delete(site);
   }
 
   private async checkInterruptionInner(snap: Snapshot): Promise<{ note: string; snap?: Snapshot }> {
@@ -8176,7 +8204,10 @@ export class Agent {
     if (c.category === "hard_block" && c.vendor === "human") ({ c, before, cur, verified } = await this.awaitWidget(c, before, cur));
     if (c.category === "none") {
       const hello = cur.nodes.map((n) => (n.visible ? (n.name || n.text || "").trim() : "")).find((t) => t && greetsSomeone(t));
+      const site = siteOf(safeHost(before.url || cur.url || this.page.url));
       if (hello) this.greeted(safeHost(before.url || cur.url || this.page.url), clip(hello, 40), cur);
+      // Greets nobody and offers signing in: signed out by now.
+      else if (this.shared.shownIn?.has(site) && stillSigningIn(cur.nodes)) this.shared.shownIn.delete(site), this.shared.greeted?.delete(site);
     }
     const out = await this.interruptionOn(c, before, cur, !verified);
     // Nothing in the way, and a code was given for this site a moment ago: the site's own failure message here is the
@@ -8211,7 +8242,7 @@ export class Agent {
     const inPage = !c.blocking && !!c.inPage && isChallenge(c.category) && !this.inPageTried.has(widget);
     const source: ChallengeSource = inPage ? "inpage" : "classifier";
     const event = (handled: InterruptionHandled, waitedMs?: number) =>
-      this.opts.onStep?.({ type: "interruption", category: c.category, vendor: c.vendor, needs: c.needs, handled, host, ...(waitedMs !== undefined ? { waitedMs } : {}), signals: c.signals.slice(0, 8), ...(isChallenge(c.category) ? { source } : {}), ...(before.response?.status ? { docStatus: before.response.status } : {}) });
+      this.opts.onStep?.({ type: "interruption", category: c.category, vendor: c.vendor, needs: c.needs, handled, host, ...(waitedMs !== undefined ? { waitedMs } : {}), signals: c.signals.slice(0, 8), ...(isChallenge(c.category) ? { source } : {}), ...(before.response?.status ? { docStatus: before.response.status } : {}), ...this.stillShownIn(c.category, host) });
     // A widget over a page the model can still read: the model decides whether it is in the way.
     const leftToModel = (how: string): { note: string; snap: Snapshot } => {
       event("left_to_model");
@@ -8312,13 +8343,16 @@ export class Agent {
     }
     // One page of a site that showed the person signed in asks again (a security or settings page): not a lost session,
     // and not a reason to ask them for a code when the answer is on pages already read. Once a site, never during a sign-in.
+    if (c.category === "login") this.shownInAsks(siteOf(host));
     const hello = c.category === "login" && !c.signals.some((s) => s.startsWith("re-authentication step")) ? this.shared.greeted?.get(siteOf(host)) : undefined;
-    if (hello && !this.shared.askedAgain?.has(siteOf(host)) && !this.signingIn.has(siteOf(host))) {
+    // The same page looked at again (a wait, a scroll) is the same ask.
+    const sameAsk = this.shared.reask?.site === siteOf(host) && this.shared.reask.doc === this.page.documentId;
+    if (hello && (sameAsk || !this.shared.askedAgain?.has(siteOf(host))) && !this.signingIn.has(siteOf(host))) {
       (this.shared.askedAgain ??= new Set()).add(siteOf(host));
       const back = this.shared.greetedAt?.get(siteOf(host));
       if (back) this.shared.reask = { site: siteOf(host), doc: this.page.documentId, back };
       this.shared.reaskLeft = { site: siteOf(host) };
-      this.opts.onStep?.({ type: "interruption", category: c.category, vendor: c.vendor, needs: c.needs, handled: "left_to_model", host, signals: c.signals.slice(0, 8), stillSignedIn: true });
+      this.opts.onStep?.({ type: "interruption", category: c.category, vendor: c.vendor, needs: c.needs, handled: "left_to_model", host, signals: c.signals.slice(0, 8), ...this.stillShownIn(c.category, host) });
       return {
         note:
           `${host} asks to sign in again for this page, but its other pages in this run showed the person signed in ("${this.secrets.scrub(hello)}"): that session is still there, and only this page asks. ` +
@@ -8360,7 +8394,7 @@ export class Agent {
       // question says what the site showed so far, which the card in the chat shows beside the form.
       // The ways it offers go with the event: the sign-in form under the run's result shows those (`signInHint`).
       const seen = readSignIn(cur.nodes);
-      this.opts.onStep?.({ type: "interruption", category: c.category, vendor: c.vendor, needs: c.needs, handled: "left_to_model", host, signals: c.signals.slice(0, 8), ...(before.response?.status ? { docStatus: before.response.status } : {}), signIn: { ways: seen.ways, providers: seen.providers, ...(seen.choices?.length ? { choices: seen.choices.map((x) => this.secrets.scrub(x)) } : {}) } });
+      this.opts.onStep?.({ type: "interruption", category: c.category, vendor: c.vendor, needs: c.needs, handled: "left_to_model", host, signals: c.signals.slice(0, 8), ...(before.response?.status ? { docStatus: before.response.status } : {}), ...this.stillShownIn(c.category, host), signIn: { ways: seen.ways, providers: seen.providers, ...(seen.choices?.length ? { choices: seen.choices.map((x) => this.secrets.scrub(x)) } : {}) } });
       return {
         note:
           `This page asks to sign in on ${host}, and no credentials are available. First try to go on without an account: close the prompt (its close button, Escape), continue as guest, scroll past it, or use the site's public pages (guest order lookup, tracking, browsing). If that shows any of what the task asks, go on, and say in your result how far ${host} let you go before it asked to sign in (what it showed, after how many items or pages): the person can then sign in to get the rest. ` +
@@ -9002,7 +9036,7 @@ export class Agent {
     const host = safeHost(cls.input.url || snap.url);
     this.lastSnapshot = snap;
     const event = (handled: InterruptionHandled, waitedMs?: number) =>
-      this.opts.onStep?.({ type: "interruption", category: c.category, vendor: c.vendor, needs: c.needs, handled, host, ...(waitedMs !== undefined ? { waitedMs } : {}), signals: [clip(question, 120), ...c.signals.slice(0, 7)] });
+      this.opts.onStep?.({ type: "interruption", category: c.category, vendor: c.vendor, needs: c.needs, handled, host, ...(waitedMs !== undefined ? { waitedMs } : {}), signals: [clip(question, 120), ...c.signals.slice(0, 7)], ...this.stillShownIn(c.category, host) });
     const out = await this.handOver({ c, before: cls.input, cur: snap, host, message: describeInterruption(c, host), event, fromModel: true });
     if (!out) return null;
     this.note("ask_user");
@@ -9309,6 +9343,7 @@ export class Agent {
     | { kind: "how"; text: string; waitedMs: number }
     | { kind: "resend"; waitedMs: number }
   > {
+    req = { ...req, ...this.stillShownIn(req.category, req.host) };
     const t0 = Date.now();
     const ctl = new AbortController();
     const stop = () => ctl.abort();
@@ -9661,7 +9696,7 @@ export class Agent {
     const baseline = kind === "login" ? await this.sessionCookies(siteOf(host)) : null;
     if (!onDoc()) return unverified();
     const event = (handled: InterruptionHandled, waitedMs?: number) =>
-      this.opts.onStep?.({ type: "interruption", category, needs, handled, host, ...(waitedMs !== undefined ? { waitedMs } : {}), signals: [clip(reason, 120)] });
+      this.opts.onStep?.({ type: "interruption", category, needs, handled, host, ...(waitedMs !== undefined ? { waitedMs } : {}), signals: [clip(reason, 120)], ...this.stillShownIn(category, host) });
     // Skipped earlier in this run, and asked again: the site will not go further as a guest. The host pauses the run
     // with the sign-in to fill in (afterSkip) rather than ask the same thing twice.
     const skipped = kind === "login" && this.skippedSignIn.has(siteOf(host));

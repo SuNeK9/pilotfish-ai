@@ -23,6 +23,8 @@ export interface InterventionRequest {
   displayNumber?: string;
   /** The page's address, scrubbed (a sign-in link's token shows as a placeholder). */
   url: string;
+  /** A sign-in asked by a page of a site that still shows the person signed in on others: their session has not expired. */
+  stillSignedIn?: true;
   host: string;
   title: string;
   /** One-line explanation for the person. */
