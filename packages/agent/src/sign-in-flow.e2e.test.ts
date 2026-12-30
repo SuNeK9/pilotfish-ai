@@ -175,8 +175,21 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
         // Signed in everywhere but on the security page, which asks again.
         case "/me":
           return html(page("Shop", `<header><a href="/me">Hello, Ada</a></header><h1>Your account</h1><p>Member: Grace Hopper</p><a href="/me/security">Login and security</a>`));
+        // Greets the account it remembers, signed out: the sign-in is still offered.
+        case "/both":
+          return html(page("Shop", `<header>Hello, Ada <a href="/login">Sign in</a></header><h1>Desks</h1>`));
         case "/me/security":
           return html(page("Sign in", `<h1>Sign in</h1><form method="post" action="/me/security"><label>Email <input name="email" type="email"></label><label>Password <input name="password" type="password"></label><button>Sign in</button></form>`));
+        // The account remembered: a password box, a code instead of it, an approval on the phone, or on as a guest.
+        case "/kept":
+          return html(page("Sign in", `<h1>Sign in</h1><p>Ada<br>ada@example.com</p><form method="post" action="/pass"><label>Password <input name="password" type="password"></label><button>Sign in</button></form><a href="/kept/code">Sign in with a code</a> <a href="/kept/tap">Sign in with our app</a> <a href="/still">Continue as guest</a>`));
+        case "/kept/code":
+          newCode();
+          return go("/verify?next=/me");
+        case "/kept/tap":
+          return html(page("Approve sign-in", `<h1>Check your phone</h1><p>We sent a notification to your phone. Tap Yes on it to sign in.</p><script>setInterval(() => fetch("/kept/tapped").then((r) => r.text()).then((t) => { if (t === "ok") location.href = "/me"; }), 300);</script>`));
+        case "/kept/tapped":
+          return void (res.writeHead(200, { "content-type": "text/plain" }), res.end(site.signedIn ? "ok" : "wait"));
         case "/puzzle":
           // A check after the sign-in: with ?login, beside the site's password form.
           return html(page("Just a moment", `<h1>One more step</h1><p>Move the piece into the gap.</p><canvas width="300" height="160" style="border:1px solid #888"></canvas>${url.searchParams.has("login") ? `<form method="post" action="/pass"><label for="u">Email</label><input id="u" name="who" type="email"><label for="p">Password</label><input id="p" name="password" type="password"><button>Sign in</button></form>` : ""}`));
@@ -397,6 +410,42 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
       // Met again: the usual sign-in note.
       expect(events.at(-1)).toMatchObject({ handled: "left_to_model" });
       expect(events.at(-1)!.stillSignedIn).toBeUndefined();
+      await p.close();
+    }
+  }, 90_000);
+
+  for (const [way, link, counts] of [
+    ["the code alone", /Sign in with a code/, true],
+    ["an approval on the phone", /Sign in with our app/, true],
+    ["a guest path past the form", /Continue as guest/, false],
+  ] as const)
+    it(`a site that remembers the account, with a saved login never typed: ${way} ${counts ? "finishes the sign-in, told once" : "is no sign-in"}`, async () => {
+      reset();
+      const p = await browser.newPage();
+      const signedIn: Array<{ site: string; by: string; password?: true }> = [];
+      const greeted: string[] = [];
+      const { client } = scripted((s, turn) => (turn === 0 ? [{ name: "navigate", input: { url: `${origin}/kept` } }] : turn === 1 ? [{ name: "click", input: { ref: lastRef(s, link) } }] : done("read")));
+      const r = await agentFor(p, client, {
+        secrets: { acct_user: { value: "ada@example.com", allowedHosts: ["127.0.0.1"] } },
+        onIntervention: async (req: InterventionRequest) => (req.category === "otp" ? { status: "code" as const, code: site.code } : ((site.signedIn = true), { status: "done" as const })),
+        onSignedIn: (e: { site: string; by: string; password?: true }) => void signedIn.push({ site: e.site, by: e.by, ...(e.password ? { password: e.password } : {}) }),
+        onGreeted: (e: { site: string }) => void greeted.push(e.site),
+      }).run("read my name on the shop");
+      expect(r.success).toBe(true);
+      expect(signedIn).toEqual(counts ? [{ site: "127.0.0.1", by: "saved" }] : []);
+      // The greeting after a sign-in is that sign-in's own.
+      expect(greeted).toEqual([]);
+      await p.close();
+    }, 90_000);
+
+  it("a page that greets the person is told to the host once a site; not one that also offers signing in", async () => {
+    for (const [paths, times] of [[["/me", "/still", "/me"], 1], [["/both", "/me"], 1], [["/both"], 0], [["/acct"], 0]] as const) {
+      reset();
+      const p = await browser.newPage();
+      const greeted: string[] = [];
+      const { client } = scripted((_s, turn) => (paths[turn] ? [{ name: "navigate", input: { url: `${origin}${paths[turn]}` } }] : done("read")));
+      await agentFor(p, client, { onGreeted: (e: { site: string }) => void greeted.push(e.site) }).run("read my name on the shop");
+      expect(greeted, paths.join(" ")).toEqual(Array(times).fill("127.0.0.1"));
       await p.close();
     }
   }, 90_000);
