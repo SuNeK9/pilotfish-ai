@@ -1,7 +1,11 @@
 # pilotfish MCP
 
+[![pilotfish: a browser for your agent, in half the steps](https://raw.githubusercontent.com/gAI-ventures/pilotfish-ai/main/assets/readme/hero.svg)](https://pilotfish.gai.ventures)
+
 [![npm](https://img.shields.io/npm/v/@gaiventures/pilotfish-mcp)](https://www.npmjs.com/package/@gaiventures/pilotfish-mcp)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](https://opensource.org/license/mit)
+
+**[pilotfish.gai.ventures](https://pilotfish.gai.ventures)** · [Docs](https://pilotfish.gai.ventures/docs/open) · [GitHub](https://github.com/gAI-ventures/pilotfish-ai) · [Benchmarks](https://pilotfish.gai.ventures/benchmarks)
 
 A browser automation MCP server that gives your AI agent a real Chrome on your own computer, with 72% fewer tokens
 than Playwright MCP. Your agent's own model reads each page and picks each step; pilotfish carries the step out, checks
@@ -22,7 +26,15 @@ with your saved logins, see "Local or managed?" below.
 
 [![pilotfish (local) MCP server](https://mcprush.com/badge/pilotfish-local-mcp/card.svg)](https://mcprush.com/to/pilotfish-local-mcp?ref=badge)
 
+## Watch it work
+
+![Claude Code uses pilotfish in a practice shop: 12 tool calls, about 3,300 tokens, 39.8 seconds](https://raw.githubusercontent.com/gAI-ventures/pilotfish-ai/main/assets/readme/demo.webp)
+
+A real run in a [practice shop](https://practicesoftwaretesting.com), Claude Code with Sonnet, at 2× speed. The fish and the panels were drawn on afterwards.
+
 ## Measured against Playwright MCP
+
+![pilotfish against Playwright MCP: 24.1k against 85.5k tokens, 4.5 against 10 tool calls, 95 against 107 seconds, 66 against 63 right answers](https://raw.githubusercontent.com/gAI-ventures/pilotfish-ai/main/assets/readme/race-light.svg)
 
 On LangChain's 100 WebVoyager tasks (11 Nov 2026), both servers driven by the same model (GPT-6 Luna) on the same
 pages at the same time, with the same judge:
@@ -57,6 +69,8 @@ AssistantBench. Their numbers, as they posted them ([source](https://github.com/
 
 
 ## Why pilotfish
+
+![Look: the screen in view as a short outline. Act: click a ref. Prove: only what changed comes back](https://raw.githubusercontent.com/gAI-ventures/pilotfish-ai/main/assets/readme/loop-light.svg)
 
 - **It clicks what it means to.** Tools act on refs from the page (`browser_click {ref: "e12"}`). If the element
   is covered, gone or off screen, the click is refused instead of landing on the wrong thing, and every action
@@ -341,6 +355,7 @@ model providers.
 - Source: [gAI-ventures/pilotfish-ai](https://github.com/gAI-ventures/pilotfish-ai/tree/main/packages/mcp) on GitHub.
   This package is published from there, with npm provenance.
 - Issues: [github.com/gAI-ventures/pilotfish-ai/issues](https://github.com/gAI-ventures/pilotfish-ai/issues).
+- Pull requests are merged there too. Found a page it cannot get through? [Break the fish](https://github.com/gAI-ventures/pilotfish-ai/tree/main/reef).
 
 ## License
 

@@ -1,5 +1,9 @@
 # pilotfish for Python
 
+[![pilotfish: a browser for your agent, in half the steps](https://raw.githubusercontent.com/gAI-ventures/pilotfish-ai/main/assets/readme/hero.svg)](https://pilotfish.gai.ventures)
+
+**[pilotfish.gai.ventures](https://pilotfish.gai.ventures)** · [Docs](https://pilotfish.gai.ventures/docs/sdk) · [REST API](https://pilotfish.gai.ventures/docs/api) · [GitHub](https://github.com/gAI-ventures/pilotfish-ai)
+
 Run browser tasks in [pilotfish](https://pilotfish.gai.ventures)'s cloud from Python, or drive Chrome on your own
 machine.
 
@@ -70,7 +74,7 @@ done = pf.tasks.wait(t["id"])               # until it ends, or waits on a quest
   `WaitTimeoutError`; the task carries on.
 - `tasks.get(id)`, `tasks.list(status=, limit=, cursor=, project=, identity=, source=)` (one page: `.items`,
   `.next_cursor`), `tasks.iterate(...)` (every task, page after page), `tasks.events(id, after=None)`. Each task has
-  `source`, how it was started: `sdk_python` for this SDK's, `sdk_ts`, `api`, `app`, `mcp`, `schedule`, `batch`, or
+  `source`, how it was started: `sdk_python` for this SDK's, `sdk_ts`, `api`, `app`, `mcp`, `schedule`, `batch`, `connector`, `errand`, or
   `unknown` for a task from before pilotfish recorded it; `source=` lists only those.
 - `tasks.follow_up(id, "now add the chair")` gives the next instruction in the same session: the same browser while
   it is kept, the same sign-ins, what earlier turns found.
@@ -206,7 +210,7 @@ code `shared_project`). What would stop a scheduled run with nobody there is set
 ## Connectors and errands
 
 A connector is a site's typed tools: each runs fixed browser steps as your account on the site, with no model, and
-returns typed data (pilotfish's own for Reddit and LinkedIn; your own through the REST API). An errand chains tools
+returns typed data (pilotfish's own for Reddit and LinkedIn; your own in the app or through the REST API). An errand chains tools
 and tasks, one step's output feeding the next, on demand or on a schedule. A connector is on for you once you test it: every tool run once as your account (reads for real, writes as a dry run) and passed, in the app (Connectors → Test and enable) or with `POST /connectors/<slug>/tests`; until then its calls are refused with `connector_not_enabled`.
 
 ```python
@@ -338,7 +342,7 @@ nothing was made (but `browser_limit` is raised at once: end a browser first); a
 ## Webhooks
 
 A task's `webhookUrl` gets `job.needs_input` and `job.finished`, a batch's `batch.finished`, an identity's login link
-`identity.login_saved`. Each delivery carries `Pilotfish-Signature: t=<unix>,v1=<hex>`, the HMAC-SHA256 of
+`identity.login_saved`, and an errand's `errand.run.finished`, `errand.run.waiting` and `connector.tool.status`. Each delivery carries `Pilotfish-Signature: t=<unix>,v1=<hex>`, the HMAC-SHA256 of
 `"<t>.<raw body>"` with your org's webhook secret (Org settings, or `GET /org/webhook-secret`). Check it on the raw
 body, exactly as received:
 

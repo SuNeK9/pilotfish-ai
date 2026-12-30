@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // The token scoreboard: what each page of the reef costs an agent, in characters of tool output (docs/SCOREBOARD.md).
 //   node scripts/scoreboard.mjs <costs.json>            compare with reef/scoreboard.json; fails when a page costs more
-//   node scripts/scoreboard.mjs <costs.json> --update   accept the new numbers and rewrite both files
+//   node scripts/scoreboard.mjs <costs.json> --update   accept the new numbers and rewrite both files, and the README's pictures
 // <costs.json> is what the reef's browser test writes with PILOTFISH_SCOREBOARD set (npm run reef).
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { draw, stale } from "./readme-art.mjs";
 
 /**
  * Growth a page may show before the check fails: 2%, plus 200 characters (about 50 tokens). The fixed part is there
@@ -47,7 +48,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     writeFileSync(file, `${JSON.stringify(sorted, null, 2)}\n`);
     const text = readFileSync(doc, "utf8");
     writeFileSync(doc, text.replace(/<!-- scoreboard -->[\s\S]*<!-- \/scoreboard -->/, () => `<!-- scoreboard -->\n${table(sorted)}\n<!-- /scoreboard -->`));
-    console.log("Updated reef/scoreboard.json and docs/SCOREBOARD.md");
+    draw(); // the reef's board in the README has a level a page
+    console.log("Updated reef/scoreboard.json, docs/SCOREBOARD.md and the README's pictures");
   } else {
     const before = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
     const r = compare(before, now);
@@ -55,7 +57,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     for (const s of r.better) console.log(`Cheaper: ${s} ${before[s].chars} -> ${now[s].chars} characters, ${before[s].calls} -> ${now[s].calls} calls`);
     for (const s of r.worse) console.error(`Dearer: ${s} ${before[s].chars} -> ${now[s].chars} characters, ${before[s].calls} -> ${now[s].calls} calls`);
     if (r.added.length || r.gone.length) console.error(`Not in step with reef/scoreboard.json (new: ${r.added.join(", ") || "none"}; gone: ${r.gone.join(", ") || "none"}).`);
-    if (r.worse.length || r.added.length || r.gone.length) {
+    const old = stale();
+    if (old.length) console.error(`Out of date: ${old.map((f) => `assets/readme/${f}`).join(", ")}.`);
+    if (r.worse.length || r.added.length || r.gone.length || old.length) {
       console.error("If that is intended, run `npm run reef:update` and say why in the pull request.");
       process.exit(1);
     }
