@@ -728,7 +728,7 @@ export interface Connector {
   health: ToolHealth | "empty";
   /** Whether any of its tools can run signed in as your account on the site. */
   signIn: "supported" | "none";
-  /** On for this account: a connector whose tools sign in is enabled once its site has a saved login or a signed-in session (else calls are refused with 409 connector_not_enabled). */
+  /** On for this account: a connector is on once every tool of it passed a test as your account, in the app under Connectors (else calls are refused with 409 connector_not_enabled). */
   enabled?: boolean;
   /** How many tools it has. */
   tools: number;

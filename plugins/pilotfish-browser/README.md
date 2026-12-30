@@ -1,5 +1,7 @@
 # pilotfish browser
 
+[![pilotfish: a browser for your agent, in half the steps](../../assets/readme/hero.svg)](https://pilotfish.gai.ventures)
+
 A plugin for Claude Code and Cursor that adds pilotfish's open MCP server (`@gaiventures/pilotfish-mcp`): a real
 Google Chrome on your own computer that your agent drives through the `browser_*` tools. It opens pages, clicks,
 types, fills forms and reads what each page says, and every action returns what changed on the page. Your agent's own
