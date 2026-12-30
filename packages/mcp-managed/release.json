@@ -1,6 +1,6 @@
 {
   "name": "@gaiventures/pilotfish-mcp-managed",
-  "version": "0.1.1",
+  "version": "0.1.77",
   "mcpName": "io.github.gAI-ventures/pilotfish-managed",
   "title": "pilotfish (managed)",
   "description": "Browser automation MCP for whole web tasks in a cloud browser: saved logins, bot checks, replays."

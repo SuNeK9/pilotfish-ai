@@ -1,5 +1,9 @@
 # pilotfish MCP (managed)
 
+[![The pilotfish app: type a task and it works through it in a live browser](https://pilotfish.gai.ventures/shots/home.webp)](https://pilotfish.gai.ventures)
+
+**[pilotfish.gai.ventures](https://pilotfish.gai.ventures)** · [Docs](https://pilotfish.gai.ventures/docs/managed) · [Pricing](https://pilotfish.gai.ventures/pricing) · [Security](https://pilotfish.gai.ventures/security)
+
 [![npm](https://img.shields.io/npm/v/@gaiventures/pilotfish-mcp-managed)](https://www.npmjs.com/package/@gaiventures/pilotfish-mcp-managed)
 
 A browser automation MCP server that does whole browser tasks for your AI agent. Your agent says what it wants done ("download last
@@ -48,7 +52,7 @@ Have a browser agent of your own, and only need the browser? See
 - **Connectors for the sites you use most.** A connector turns a site into typed tools (a community's top posts, a
   search for people, a post) that run fixed steps as your account with no model, and return typed data; errands chain
   them, with a task where one is needed, on demand or on a schedule. pilotfish's catalog has Reddit and LinkedIn;
-  your organization adds its own through the REST API. Each connector is also an MCP server of its own. A connector
+  your organization adds its own in the app or through the REST API. Each connector is also an MCP server of its own. A connector
   is on for you once you test it in the app (Connectors → Test and enable: every tool once, writes as a dry run).
 - **Always on.** Tasks run in the cloud, so they carry on while your laptop sleeps. A follow-up picks up the same
   session where it left off.
@@ -566,7 +570,7 @@ Only for this package (the relay). Clients that connect to the URL need none.
 
 - Source: [gAI-ventures/pilotfish-ai](https://github.com/gAI-ventures/pilotfish-ai/tree/main/packages/mcp-managed) on GitHub.
   The relay is published from there, with npm provenance.
-- Issues: [github.com/gAI-ventures/pilotfish-ai/issues](https://github.com/gAI-ventures/pilotfish-ai/issues).
+- Issues and pull requests: [github.com/gAI-ventures/pilotfish-ai](https://github.com/gAI-ventures/pilotfish-ai).
 
 ## License
 

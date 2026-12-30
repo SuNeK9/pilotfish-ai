@@ -82,6 +82,7 @@ import {
 } from "./interventions.js";
 import { asksForCode, asksSignInDetails, signInFields, callingCode, dialCodeIn, fitPhone, phoneCodeClash, isAuthPath, looksLikePhone, providerSite, readSignIn, SIGN_IN_WAY_USED_UP, signInHasForm, signInHowWords, signInPreference, signInUnclear, signsInThemselves, namesProvider, type SignInSeen, type SignInWay } from "./sign-in.js";
 import { asksAccountIdentifier, chooseSignInMethod, CODE_EXPIRED, codeInsteadControl, idRefusal, signInOpener, fieldTakes, IDENTIFIER_PLACEHOLDER, identifierFits, identifierMismatch, NEXT_CONTROL, NOT_NEXT, greetsSomeone, onePageOfEachKind, OTHER_WAYS, SECRET_NAME, sendsCode, SignInFlows, takesWords, unresolvedPlaceholders, wayControl, wordsIdentifier, type FieldTakes, type IdentifierKind } from "./sign-in-flow.js";
+import { TOGGLE_STATE, type ToggleState } from "./toggle-state.js";
 import { failureLines, isRetryLabel, RepeatFailures, repeatFailureNudge } from "./repeat-failure.js";
 import type { ElementHandle, InterruptInput, Interruption } from "@pilotfish/perception";
 
@@ -97,6 +98,8 @@ const LINKS_IN_VIEW_JS = `[...document.links].filter((a) => { const r = a.getBou
 export const PERSON_STEPS_BACK = 8;
 /** An ask_user that took at least this long waited on the person (an answer from a code source or a sent-back question is quicker). */
 export const PERSON_ANSWER_MS = 2_000;
+/** How long the page behind a prompt that went away gets to draw before it is judged and shown (`lookPast`). */
+const PAST_DRAW_MS = 4_000;
 /** After an action that loads a new document, how long a page that is still loading and shows almost nothing is waited for. */
 export const SHELL_WAIT_MS = 8_000;
 /** A page showing fewer characters than this, while its document or requests are still loading, is an app's empty shell. */
@@ -615,6 +618,11 @@ export interface AgentOptions {
    */
   onGreeted?: (e: { site: string; host: string }) => void | Promise<void>;
   /**
+   * Whether the browser started with a saved session for `site`. When the first page a run sees there asks to sign in,
+   * the site's home page is looked at before that session is taken for lost: some pages ask every time (`homeLook`).
+   */
+  savedSession?: (site: string) => boolean;
+  /**
    * The task's site works by place (the start-context step's `byPlace`, read when asked: it may arrive after the run
    * starts). Then the first search waits until the run has set the site's delivery address or location (`placeGate`).
    */
@@ -1111,6 +1119,8 @@ export type StepEvent =
       signIn?: { ways: SignInWay[]; providers: string[]; choices?: string[] };
       /** A sign-in asked by a page of a site that still shows the person signed in on others (`stillShownIn`): the session is not lost. */
       stillSignedIn?: boolean;
+      /** A sign-in asked by the first page seen of a site with a saved session, whose home page did not say either way (`homeLook`). */
+      sessionUnclear?: boolean;
     }
   | { type: "action"; name: ToolName; input: Record<string, unknown>; target?: TargetDesc; urlBefore: string; urlAfter: string; evidence?: ActionEvidence }
   /** A site answered the same failure message `times` times after reloads or redone steps; the model was told to stop retrying it. */
@@ -1601,6 +1611,11 @@ export interface RunShared {
   greetedAt?: Map<string, string>;
   /** Sites showing the person signed in, by the page that last did, until one shows they are not (`stillShownIn`). */
   shownIn?: Map<string, string>;
+  /** Sites a page of this run was read on without a sign-in or check in the way, and those whose home page was looked at (`homeLook`). */
+  siteRead?: Set<string>;
+  homeLooked?: Set<string>;
+  /** Of those, the ones whose home page said nothing of the session, until a page shows it (`stillShownIn`). */
+  sessionUnclear?: Set<string>;
   /** An input action (a click, typing, a form, a page's own tool) was taken in this run: data read before it may be out of date. */
   acted?: boolean;
   /** Each site's sign-in in this run (the way chosen, the identifier typed, a code on its way): `SignInFlows`. */
@@ -6061,6 +6076,19 @@ export class Agent {
           const gone = typeof input["gone"] === "string" ? input["gone"].trim() : "";
           const s = Number(input["seconds"]) > 0 ? Number(input["seconds"]) : until || gone ? 10 : 2;
           const scopeRef = typeof input["in"] === "string" && this.opts.actionReceipts ? input["in"] : "";
+          // A new document is empty from its commit until its server sends its content. A wait that ended then showed an
+          // empty page, and took a loading line or a text named in `gone` for gone. So before a wait ends on a document
+          // that came during it, that document gets to draw: until its content is there, at most what is left of the wait
+          // or NEW_DOC_DRAW_MS from its commit. True when there was one to wait for: what the page shows is read again.
+          // Each document is waited for once, and a page that stays costs nothing.
+          const p = this.page;
+          let doc = p.documentSeq;
+          const draw = async (leftMs = 0): Promise<boolean> => {
+            if (p.documentSeq === doc || p.closed || this.opts.signal?.aborted) return false;
+            doc = p.documentSeq;
+            await p.waitForContent(Math.min(NEW_DOC_DRAW_MS, Math.max(leftMs, p.lastDocumentAt + NEW_DOC_DRAW_MS - Date.now()))).catch(() => false);
+            return true;
+          };
           if ((until || gone) && scopeRef) {
             // Scoped (actionReceipts): the same expectation as an action's, polled for `seconds`, with its receipt.
             const exp: Expectation = { ...(until ? { text: until } : {}), ...(gone ? { gone } : {}), in: scopeRef };
@@ -6076,10 +6104,11 @@ export class Agent {
                   if (judged.status !== "unmet" || Date.now() - t0 >= s * 1000) break;
                   await sleep(200);
                 }
+                await draw();
               },
               until ? `wait for "${until}" in ${scopeRef}` : `wait until "${gone}" is gone from ${scopeRef}`,
               () => `${judged.line.replace(/^- /, "(")} after ${((Date.now() - t0) / 1000).toFixed(1)} s.)`,
-              { settle: false },
+              { settle: false, moved: draw },
             );
           }
           if (until || gone) {
@@ -6088,12 +6117,18 @@ export class Agent {
             let met = false;
             const shows = (t: string) =>
               this.page.main.evaluate<boolean>(`(document.body ? document.body.innerText : "").toLowerCase().includes(${JSON.stringify(t.toLowerCase())})`, { timeoutMs: 1_500 }).catch(() => false);
+            const look = async () => (met = (!until || (await shows(until))) && (!gone || !(await shows(gone))));
             return await this.withEvidence(
               async () => {
-                for (;;) {
-                  met = (!until || (await shows(until))) && (!gone || !(await shows(gone)));
-                  if (met || Date.now() - t0 >= s * 1000) break;
-                  await sleep(200);
+                for (let up = false; !up; ) {
+                  await look();
+                  // `until` on the page is all it waits for; a `gone` that holds, or the time being up, may be a new document's.
+                  if (met && !gone) break;
+                  const left = s * 1000 - (Date.now() - t0);
+                  up = left <= 0;
+                  if (!met && !up) await sleep(200);
+                  else if (!(await draw(left))) break;
+                  else if (up) await look();
                 }
               },
               until ? `wait for "${until}"` : `wait until "${gone}" is gone`,
@@ -6102,7 +6137,7 @@ export class Agent {
                 if (met) return `(${until ? `"${until}" is on the page` : `"${gone}" is gone`} after ${secs} s.)`;
                 return `(After ${secs} s the page ${until ? `still does not show "${until}"` : `still shows "${gone}"`}.)`;
               },
-              { settle: false },
+              { settle: false, moved: async () => (await draw()) && (await look(), true) },
             );
           }
           // A wait is never cut short (it was cut to 0.5 s on an idle page: a wait asked for on a page the person is
@@ -6125,12 +6160,20 @@ export class Agent {
           let waitedMs = 0;
           let changedAt = 0;
           let ended = false;
+          // A failed read is not "finished": the wait goes on.
+          const finished = async () => !(await this.page.main.evaluate<string>(LOADING_INDICATOR_JS, { timeoutMs: 1_000 }).catch(() => "(unread)"));
+          // The page moved on as the time was up, or while it was captured: what the wait says is read from the new document.
+          const moved = async (): Promise<boolean> => {
+            if (!(await draw())) return false;
+            if (loadingLabel) ended = await finished();
+            else changedAt ||= Date.now();
+            return true;
+          };
           return await this.withEvidence(
             async () => {
               const t0 = Date.now();
               const left = () => Math.max(0, ms - (Date.now() - t0));
               if (watch) {
-                const p = this.page;
                 const seq0 = p.documentSeq;
                 // A failed read (a document being replaced) is no change by itself; a new document is.
                 const look = async () => {
@@ -6149,22 +6192,19 @@ export class Agent {
                   last = now;
                   if (changedAt && settled && quiet()) {
                     // A new document: its content before the model reads it (the load is what it waited for).
-                    if (p.documentSeq !== seq0) await p.waitForContent(Math.min(4_000, Math.max(500, left()))).catch(() => false);
+                    await draw(left());
                     ended = true;
                     break;
                   }
                 }
               } else if (!loadingLabel) await sleep(ms);
               else {
-                while (left() > 0 && !this.opts.signal?.aborted) {
+                while (!ended && left() > 0 && !this.opts.signal?.aborted) {
                   await sleep(Math.min(250, left()));
-                  // A failed read is not "finished": the wait goes on.
-                  if (!(await this.page.main.evaluate<string>(LOADING_INDICATOR_JS, { timeoutMs: 1_000 }).catch(() => "(unread)"))) {
-                    ended = true;
-                    break;
-                  }
+                  ended = (await finished()) && (!(await draw(left())) || (await finished()));
                 }
               }
+              if (!ended) await moved();
               waitedMs = Date.now() - t0;
             },
             `wait ${s}s`,
@@ -6176,7 +6216,7 @@ export class Agent {
               if (changedAt) return `(Waited ${secs} s; the page changed, and was still loading or changing when the time was up.)`;
               return `(Waited ${secs} s; the page did not change. Actions already wait for their own effects.)`;
             },
-            { settle: false },
+            { settle: false, moved },
           );
         }
         case "read_page": {
@@ -6763,7 +6803,7 @@ export class Agent {
    * Run an action, settle, diff before/after, and return evidence plus a fresh
    * snapshot if the page changed. This is the heart of "prove every action".
    */
-  private async withEvidence(action: () => Promise<void>, label: string, extraSummary?: () => string, opts: { settle?: boolean | "frames" } = {}): Promise<ToolOutcome> {
+  private async withEvidence(action: () => Promise<void>, label: string, extraSummary?: () => string, opts: { settle?: boolean | "frames"; moved?: () => Promise<boolean> } = {}): Promise<ToolOutcome> {
     const timings: ActionTimings = {};
     const started = Date.now();
     // Cleared before anything runs, so a throw never reports the previous action's parts.
@@ -6792,7 +6832,7 @@ export class Agent {
     }
   }
 
-  private async evidenceOf(action: () => Promise<void>, label: string, extraSummary: (() => string) | undefined, { settle = true }: { settle?: boolean | "frames" }, timings: ActionTimings, acting: Page): Promise<ToolOutcome> {
+  private async evidenceOf(action: () => Promise<void>, label: string, extraSummary: (() => string) | undefined, { settle = true, moved }: { settle?: boolean | "frames"; moved?: () => Promise<boolean> }, timings: ActionTimings, acting: Page): Promise<ToolOutcome> {
     const before = this.lastSnapshot ?? (await captureSnapshot(this.page, { viewportBand: 1 }));
     const docBefore = this.page.lastDocumentAt;
     this.loadingStuck = false;
@@ -6889,6 +6929,8 @@ export class Agent {
       if (note && legacy) tabNotes.push(note);
       return captureSnapshot(this.page, { viewportBand: 1, previous: before });
     });
+    // The page moved on while it was captured (`wait`): captured again once the new document has drawn.
+    if (moved && (await moved())) after = await captureSnapshot(this.page, { viewportBand: 1, previous: before });
     lap("snapshot");
     if (after.timings) Object.assign(timings, { snapWait: after.timings.wait, snapDom: after.timings.dom, snapAx: after.timings.ax, snapFrames: after.timings.frames, snapBuild: after.timings.build });
     let lateDismissed = "";
@@ -7666,8 +7708,12 @@ export class Agent {
         await this.page.settle({ fast: true, since: Date.now() });
       } else if (t.kind === "check") {
         const want = isTrue(t.text);
-        const is = await t.h.frame.callOnNode<boolean>(t.h.backendNodeId, "function(){ return 'checked' in this && (this.type === 'checkbox' || this.type === 'radio') ? !!this.checked : this.getAttribute('aria-checked') === 'true'; }");
-        if (is !== want) await this.page.click(t.h.frame, t.h.backendNodeId);
+        const { on } = await t.h.frame.callOnNode<ToggleState>(t.h.backendNodeId, TOGGLE_STATE);
+        // The page does not say: what the last look saw ticked is ticked, anything else is taken as not ticked.
+        if ((on ?? t.node?.checked === true) !== want) {
+          await this.page.click(t.h.frame, t.h.backendNodeId);
+          t.clicked = true;
+        }
       } else {
         await this.page.type(t.h.frame, t.h.backendNodeId, t.text, { clear: true, perKey, keyLast: !t.secret });
         const n = t.node;
@@ -7694,26 +7740,27 @@ export class Agent {
     const out: string[] = [];
     const n = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
     for (const t of targets) {
+      if (t.kind === "check") {
+        const is = await t.h.frame.callOnNode<ToggleState>(t.h.backendNodeId, TOGGLE_STATE).catch(() => null);
+        const want = isTrue(t.text);
+        if (!is) out.push(`${t.ref}: the field is gone`);
+        else if (is.on === null) out.push(`${t.ref}: whether it is checked cannot be read (it was ${t.clicked ? "clicked once" : "not clicked"}), so look at the page`);
+        // A radio cannot be unchecked by clicking it; "false" on a radio only means "not this one".
+        else if (is.on !== want && !(want === false && is.radio)) out.push(`${t.ref}: is ${is.on ? "checked" : "unchecked"}`);
+        continue;
+      }
       const got = await t.h.frame
-        .callOnNode<{ v: string[]; c: boolean | null }>(
+        .callOnNode<{ v: string[] }>(
           t.h.backendNodeId,
           `function(){
-            if (this instanceof HTMLSelectElement) { const o = this.selectedOptions[0]; return { v: o ? [o.label, o.value, o.textContent || ''] : [''], c: null }; }
-            if (this instanceof HTMLInputElement && (this.type === 'checkbox' || this.type === 'radio')) return { v: [], c: this.checked };
-            if (this.getAttribute && this.getAttribute('aria-checked') !== null) return { v: [], c: this.getAttribute('aria-checked') === 'true' };
-            if ('value' in this) return { v: [String(this.value)], c: null };
-            return { v: [this.innerText || ''], c: null };
+            if (this instanceof HTMLSelectElement) { const o = this.selectedOptions[0]; return { v: o ? [o.label, o.value, o.textContent || ''] : [''] }; }
+            if ('value' in this) return { v: [String(this.value)] };
+            return { v: [this.innerText || ''] };
           }`,
         )
         .catch(() => null);
       if (!got) {
         out.push(`${t.ref}: the field is gone`);
-        continue;
-      }
-      if (t.kind === "check") {
-        const want = isTrue(t.text);
-        // A radio cannot be unchecked by clicking it; "false" on a radio only means "not this one".
-        if (got.c !== want && !(want === false && t.node?.attrs["type"] === "radio")) out.push(`${t.ref}: is ${got.c ? "checked" : "unchecked"}`);
         continue;
       }
       const want = n(t.text);
@@ -8176,8 +8223,9 @@ export class Agent {
    * how many pages do, is no evidence (a settings page always asks): the host keeps the saved sign-in. 30 Dec, a real
    * run: a 2 s wait on such a page read as a second ask, and the sign-in the run was using was marked expired.
    */
-  private stillShownIn(category: string, host: string): { stillSignedIn?: true } {
-    return category === "login" && this.shared.shownIn?.has(siteOf(host)) ? { stillSignedIn: true } : {};
+  private stillShownIn(category: string, host: string): { stillSignedIn?: true; sessionUnclear?: true } {
+    if (category !== "login") return {};
+    return this.shared.shownIn?.has(siteOf(host)) ? { stillSignedIn: true } : this.shared.sessionUnclear?.has(siteOf(host)) ? { sessionUnclear: true } : {};
   }
 
   /** The page the run was opening is the one that showed the person signed in, and a sign-in came instead: signed out. */
@@ -8187,6 +8235,59 @@ export class Agent {
     if (!was || (page(this.goingTo ?? this.callInput["url"]) !== was && page(this.page.url) !== was)) return;
     this.shared.shownIn?.delete(site);
     this.shared.greeted?.delete(site);
+  }
+
+  /**
+   * The first page a run sees on a site asks to sign in, though the browser holds a saved session there: a security or
+   * settings page asks every time, so this one page is no evidence. The site's home page is looked at, once a site. It
+   * shows the person signed in: settled, and the run goes on from there (`out`). It asks to sign in or offers to: signed
+   * out, as the page said. Neither (a check, not loaded, says nothing): `sessionUnclear`, and the host marks nothing.
+   * In both of those, back to the page that asked, handled as ever (`read`).
+   */
+  private async homeLook(c: Interruption, at: string, host: string): Promise<{ out: { note: string; snap: Snapshot } } | { read: PageRead } | null> {
+    const site = siteOf(host);
+    if (!this.opts.savedSession?.(site) || this.shared.siteRead?.has(site) || this.shared.homeLooked?.has(site) || this.signingIn.has(site) || this.excludedHost(host) || this.stopRequest) return null;
+    if (c.signals.some((s) => s.startsWith("re-authentication step"))) return null;
+    // The address the run opened, when it is this site's (the sign-in page it led to is often another address).
+    const opened = this.callInput["url"];
+    const asked = typeof opened === "string" && /^https?:/i.test(opened) && siteOf(safeHost(opened)) === site ? opened : at;
+    let home: string;
+    try {
+      home = `${new URL(asked).origin}/`;
+    } catch {
+      return null;
+    }
+    (this.shared.homeLooked ??= new Set()).add(site);
+    if (asked.split("#")[0] === home) return null;
+    const open = async (url: string): Promise<PageRead> => {
+      await this.page.navigate(url);
+      await this.page.settle({ fast: true }).catch(() => undefined);
+      await this.page.waitForContent(3_000).catch(() => false);
+      return readPage(this.page, await captureSnapshot(this.page, { viewportBand: 1, ...(this.lastSnapshot ? { previous: this.lastSnapshot } : {}) }));
+    };
+    const read = await open(home).catch(() => null);
+    const nodes = read?.state === "known" && read.result.category === "none" && siteOf(safeHost(this.page.url)) === site ? read.snap.nodes : [];
+    const hello = nodes.map((n) => (n.visible ? (n.name || n.text || "").trim() : "")).find((t) => t && greetsSomeone(t));
+    if (read && hello && !stillSigningIn(nodes)) {
+      (this.shared.siteRead ??= new Set()).add(site);
+      this.greeted(safeHost(this.page.url), clip(hello, 40), read.snap);
+      (this.shared.askedAgain ??= new Set()).add(site);
+      this.shared.reaskLeft = { site };
+      this.opts.onStep?.({ type: "interruption", category: c.category, vendor: c.vendor, needs: c.needs, handled: "left_to_model", host, signals: c.signals.slice(0, 8), ...this.stillShownIn(c.category, host) });
+      return {
+        out: {
+          note:
+            `${this.secrets.scrub(safePath(asked))} on ${host} asks to sign in again, but the site's home page shows the person signed in ("${this.secrets.scrub(clip(hello, 40))}"): that session is still there, and only that page asks. The system opened the home page, shown now. ` +
+            `Is what the task asks on this page, or on another page of the site? Then finish from those. Never sign in again only to confirm or double-check something. ` +
+            `Only if the task itself needs what that page holds, open it again and sign in there: that goes ahead.`,
+          snap: read.snap,
+        },
+      };
+    }
+    const out = read?.state === "known" && (read.result.category === "login" || (nodes.length > 0 && stillSigningIn(nodes)));
+    if (!out) (this.shared.sessionUnclear ??= new Set()).add(site);
+    const back = await open(asked).catch(() => null);
+    return back ? { read: back } : null;
   }
 
   private async checkInterruptionInner(snap: Snapshot): Promise<{ note: string; snap?: Snapshot }> {
@@ -8205,6 +8306,8 @@ export class Agent {
     if (c.category === "none") {
       const hello = cur.nodes.map((n) => (n.visible ? (n.name || n.text || "").trim() : "")).find((t) => t && greetsSomeone(t));
       const site = siteOf(safeHost(before.url || cur.url || this.page.url));
+      (this.shared.siteRead ??= new Set()).add(site);
+      if (hello || stillSigningIn(cur.nodes)) this.shared.sessionUnclear?.delete(site);
       if (hello) this.greeted(safeHost(before.url || cur.url || this.page.url), clip(hello, 40), cur);
       // Greets nobody and offers signing in: signed out by now.
       else if (this.shared.shownIn?.has(site) && stillSigningIn(cur.nodes)) this.shared.shownIn.delete(site), this.shared.greeted?.delete(site);
@@ -8340,6 +8443,15 @@ export class Agent {
       // A list of ways to verify, nothing sent yet: the model picks one now, and what it leads to is handed over.
       event("left_to_model");
       return { note: this.wayChoiceNote(host, c) };
+    }
+    if (c.category === "login") {
+      const home = await this.homeLook(c, at, host);
+      if (home && "out" in home) return home.out;
+      if (home?.read.state === "known") {
+        ({ result: c, input: before, snap: cur } = home.read);
+        this.lastSnapshot = cur;
+        if (c.category !== "login") return this.interruptionOn(c, before, cur).then((o) => ({ snap: cur, ...o }));
+      }
     }
     // One page of a site that showed the person signed in asks again (a security or settings page): not a lost session,
     // and not a reason to ask them for a code when the answer is on pages already read. Once a site, never during a sign-in.
@@ -9242,13 +9354,13 @@ export class Agent {
     // be drawn anew, or not drawn yet on a page HUMAN reloaded. Still this check (the next steps and the person get
     // it), never a hard block that ends the run, nor a pass because a cookie or the URL changed on the way.
     const bare = (r: Interruption): boolean => r.category === "hard_block" && r.vendor === "human" && x.c.vendor === "human" && isChallenge(x.c.category);
+    const onCheck = (r: Interruption): boolean => r.category === "hard_block" || (isChallenge(r.category) && (r.blocking || !!r.inPage));
     // What the page shows now: "clear" (no check on it, blocking or drawn in it, and no block page: whatever else
     // it shows, a sign-in form say, is past this check, for the next look to take), "check" (a check or a block
     // page is on it: x.c and x.before become it), "bare" (see above: x.c stays), or "unknown" (not read).
     const see = async (): Promise<"clear" | "check" | "bare" | "unknown"> => {
-      const next = await captureSnapshot(this.page, { viewportBand: 1, previous: x.cur }).catch(() => null);
-      if (!next) return "unknown";
-      const read = await readPage(this.page, next);
+      const read = await this.lookPast(x.cur, (r) => !onCheck(r.result));
+      if (!read) return "unknown";
       x.cur = read.snap;
       // Not read: x.c and x.before keep the last reading; never "clear".
       if (read.state === "unknown") return "unknown";
@@ -9261,7 +9373,7 @@ export class Agent {
         x.cur = w.cur;
         r = { result: w.c, input: w.before };
       }
-      if (r.result.category !== "hard_block" && !(isChallenge(r.result.category) && (r.result.blocking || r.result.inPage))) return "clear";
+      if (!onCheck(r.result)) return "clear";
       if (bare(r.result)) return "bare";
       x.c = r.result;
       x.before = r.input;
@@ -9376,9 +9488,8 @@ export class Agent {
     // Whether the last look was read as one document (still_there says "still shows it" only then).
     let verified = true;
     const check = async (): Promise<Snapshot | null> => {
-      const next = await captureSnapshot(this.page, { viewportBand: 1, previous: last }).catch(() => null);
-      if (!next) return (verified = false), null;
-      const read = await readPage(this.page, next);
+      const read = await this.lookPast(last, (r) => isResolved(req.category, before, r.input));
+      if (!read) return (verified = false), null;
       last = read.snap;
       verified = read.state === "known";
       // Not read: nothing is learned (bare, seen and the end keep the last reading), and nothing is passed.
@@ -9516,6 +9627,23 @@ export class Agent {
   }
 
   /**
+   * One look at a page that may be past a prompt (`past` says so of a reading). A new document shows no prompt from the
+   * moment it commits, before its server has sent any of its content: such a look said "handled, continue from here"
+   * over an empty page, and took a refused code for an accepted one. So a look that reads as past is taken again once
+   * the page has drawn, and that one counts. Null: the page could not be captured.
+   */
+  private async lookPast(previous: Snapshot, past: (r: { result: Interruption; input: InterruptInput }) => boolean): Promise<PageRead | null> {
+    const look = async (prev: Snapshot): Promise<PageRead | null> => {
+      const snap = await captureSnapshot(this.page, { viewportBand: 1, previous: prev }).catch(() => null);
+      return snap ? await readPage(this.page, snap) : null;
+    };
+    const first = await look(previous);
+    if (!first || first.state === "unknown" || !past(first)) return first;
+    await this.page.waitForContent(PAST_DRAW_MS).catch(() => false);
+    return await look(first.snap);
+  }
+
+  /**
    * Watch the page a few seconds after a code or link was used: has the prompt gone? `r` is the last look's
    * classification. `stretch` multiplies the site's awaitGoneMs (a code that cannot be tried again).
    */
@@ -9526,11 +9654,10 @@ export class Agent {
     // A code usually takes effect at once, so the first look is early; the rest are pollMs apart.
     for (let waited = 0; waited < awaitGoneMs * stretch; waited += pollMs) {
       await sleep(waited ? pollMs : Math.min(300, pollMs));
-      next = await captureSnapshot(this.page, { viewportBand: 1, previous: next }).catch(() => next);
-      const read = await readPage(this.page, next);
-      next = read.snap;
+      const read = await this.lookPast(next, (r) => isResolved(category, before, r.input));
+      if (read) next = read.snap;
       // Not read: not gone on this look; the last reading stands.
-      if (read.state === "unknown") continue;
+      if (!read || read.state === "unknown") continue;
       const r = { result: read.result, input: read.input };
       last = r;
       if (isResolved(category, before, r.input)) return { gone: true, snap: next, r };
@@ -10916,9 +11043,7 @@ export class Agent {
   /** Tick a checkbox unless it is ticked already (a second code on the same page must not untick it). */
   private async tick(ref: string, seen?: Snapshot): Promise<void> {
     const h = await this.handle(ref, seen);
-    const on = await h.frame
-      .callOnNode<boolean>(h.backendNodeId, "function(){ const el = this.nodeType === 1 ? this : this.parentElement; if (!el) return false; const box = el.matches('input[type=checkbox]') ? el : el.querySelector('input[type=checkbox]'); return box ? box.checked : el.getAttribute('aria-checked') === 'true'; }")
-      .catch(() => false);
+    const on = await h.frame.callOnNode<ToggleState>(h.backendNodeId, TOGGLE_STATE).then((t) => t.on === true).catch(() => false);
     if (on) return;
     // A styled box can sit under its label: a click on the element itself then.
     await this.page.click(h.frame, h.backendNodeId).catch(() => {
@@ -11846,6 +11971,8 @@ export function nearMisses(snap: Snapshot, query: string, max = 5): SnapNode[] {
 function ok(content: string, summary: string): ToolOutcome {
   return { isError: false, content, summary };
 }
+/** How long a document that commits during a wait gets to draw, from its commit, even past the wait's time. */
+const NEW_DOC_DRAW_MS = 4_000;
 /** A page's address, title and how much text and how many elements it has: two readings that differ are a page that changed. */
 const PAGE_STATE_JS = `(() => { const b = document.body; return location.href + "|" + document.title + "|" + (b ? b.innerText.length + ":" + b.getElementsByTagName("*").length : 0); })()`;
 
@@ -12175,6 +12302,8 @@ interface FillTarget {
   node?: SnapNode;
   h: { frame: Page["main"]; backendNodeId: number };
   secret: boolean;
+  /** A toggle this fill clicked. */
+  clicked?: boolean;
 }
 
 function isTrue(v: string): boolean {

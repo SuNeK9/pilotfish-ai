@@ -1,5 +1,12 @@
 # Benchmarks
 
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="../assets/readme/race-dark-phone.svg">
+  <source media="(max-width: 600px)" srcset="../assets/readme/race-light-phone.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/race-dark.svg">
+  <img alt="pilotfish against Playwright MCP on 100 web tasks: tokens, tool calls, seconds and right answers" src="../assets/readme/race-light.svg" width="100%">
+</picture>
+
 The runs behind the figures on [pilotfish.gai.ventures/benchmarks](https://pilotfish.gai.ventures/benchmarks), and
 other runs we keep for the record. Every file here is the pilotfish team's own run. One set of figures on the
 website is not ours: Lightpanda's team ran it (below).

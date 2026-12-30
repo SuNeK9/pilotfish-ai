@@ -1,5 +1,12 @@
 # The reef: break the fish
 
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="../assets/readme/reef-dark-phone.svg">
+  <source media="(max-width: 600px)" srcset="../assets/readme/reef-light-phone.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/reef-dark.svg">
+  <img alt="The board: every page in the reef as a level, with its calls and tokens, and an empty one for yours" src="../assets/readme/reef-light.svg" width="100%">
+</picture>
+
 Every folder here is one small web page that once beat a browser agent, or could. pilotfish has to get through all of
 them, in a real Chrome, on every pull request.
 
@@ -29,6 +36,13 @@ them, in a real Chrome, on every pull request.
 No time for a pull request? [Open a "Break the fish" issue](https://github.com/gAI-ventures/pilotfish-ai/issues/new?template=break-the-fish.yml).
 
 ## Ranks
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="../assets/readme/ranks-dark-phone.svg">
+  <source media="(max-width: 600px)" srcset="../assets/readme/ranks-light-phone.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/ranks-dark.svg">
+  <img alt="Remora, Reef scout, Navigator, Pilot" src="../assets/readme/ranks-light.svg" width="100%">
+</picture>
 
 | Rank | How |
 | --- | --- |

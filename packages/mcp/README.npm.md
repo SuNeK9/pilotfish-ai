@@ -1,7 +1,11 @@
 # pilotfish MCP
 
+[![pilotfish: a browser for your agent, in half the steps](https://raw.githubusercontent.com/gAI-ventures/pilotfish-ai/main/assets/readme/hero.svg)](https://pilotfish.gai.ventures)
+
 [![npm](https://img.shields.io/npm/v/@gaiventures/pilotfish-mcp)](https://www.npmjs.com/package/@gaiventures/pilotfish-mcp)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](https://opensource.org/license/mit)
+
+**[pilotfish.gai.ventures](https://pilotfish.gai.ventures)** · [Docs](https://pilotfish.gai.ventures/docs/open) · [GitHub](https://github.com/gAI-ventures/pilotfish-ai) · [Benchmarks](https://pilotfish.gai.ventures/benchmarks)
 
 A browser automation MCP server that gives your AI agent a real Chrome on your own computer, with 72% fewer tokens
 than Playwright MCP. Your agent's own model reads each page and picks each step; pilotfish carries the step out, checks
@@ -22,7 +26,15 @@ with your saved logins, see "Local or managed?" below.
 
 [![pilotfish (local) MCP server](https://mcprush.com/badge/pilotfish-local-mcp/card.svg)](https://mcprush.com/to/pilotfish-local-mcp?ref=badge)
 
+## Watch it work
+
+![Claude Code uses pilotfish in a practice shop: 12 tool calls, about 3,300 tokens, 39.8 seconds](https://raw.githubusercontent.com/gAI-ventures/pilotfish-ai/main/assets/readme/demo.webp)
+
+A real run in a [practice shop](https://practicesoftwaretesting.com), Claude Code with Sonnet, at 2× speed. The fish and the panels were drawn on afterwards.
+
 ## Measured against Playwright MCP
+
+![pilotfish against Playwright MCP: 24.1k against 85.5k tokens, 4.5 against 10 tool calls, 95 against 107 seconds, 66 against 63 right answers](https://raw.githubusercontent.com/gAI-ventures/pilotfish-ai/main/assets/readme/race-light.svg)
 
 On LangChain's 100 WebVoyager tasks (11 Nov 2026), both servers driven by the same model (GPT-6 Luna) on the same
 pages at the same time, with the same judge:
@@ -57,6 +69,8 @@ AssistantBench. Their numbers, as they posted them ([source](https://github.com/
 
 
 ## Why pilotfish
+
+![Look: the screen in view as a short outline. Act: click a ref. Prove: only what changed comes back](https://raw.githubusercontent.com/gAI-ventures/pilotfish-ai/main/assets/readme/loop-light.svg)
 
 - **It clicks what it means to.** Tools act on refs from the page (`browser_click {ref: "e12"}`). If the element
   is covered, gone or off screen, the click is refused instead of landing on the wrong thing, and every action
@@ -232,7 +246,7 @@ other address.
 | `browser_find` `{query}` | Find elements anywhere on the page by their words, best match first; a match inside a collapsed part of the page comes after the shown ones, marked `(hidden: in a collapsed part of the page)`. Separate several targets with commas. |
 | `browser_get_text` `{url?, max_chars?, offset?, mode?, selector?}` | With `url`, opens that page first and reads it in the same call (the page already open at exactly that address is read where it is, not loaded again; a page that fails to load is reported in a few lines starting `NOT READ:`, what happened and what to do, without the failure page's details). The readable text of the page (PDFs too), main content first, lists as `- ` lines and table rows as `| a | b |`, with secrets masked; or of one element (`main`, `#results`). Up to `max_chars` (default 8,000): a longer page says which characters it gave and where the rest starts, read on with `offset`, and its last part says `the end` (only whitespace left counts as none). `mode: "links"` lists only the page's links, one a line. Reading the same page again unchanged returns one line saying so, not the text again. A `selector` that matches nothing returns the page's whole text, saying so. |
 | `browser_screenshot` `{}` | A JPEG of the viewport. Off when secrets are configured, since the image could show them, and withheld (`UNSAFE_OUTPUT`) once a password was typed into a password field in this browser, whose pixels cannot be checked for it. |
-| `browser_wait` `{seconds, until?, gone?, in?, snapshot?}` | Wait up to 0.5 to 10 seconds, then return what changed. With `until` or `gone` it returns the moment that text appears on the page or goes (a result's label, the site's "Calculating…"). Actions already wait for the requests they start, for answers a page gets over its own WebSocket, and for a loading line or countdown the site shows. |
+| `browser_wait` `{seconds, until?, gone?, in?, snapshot?}` | Wait up to 0.5 to 10 seconds, then return what changed. With `until` or `gone` it returns the moment that text appears on the page or goes (a result's label, the site's "Calculating…"). When the page moves to another one during the wait, that page gets up to 4 seconds from then to draw before it is read, even past the time given. Actions already wait for the requests they start, for answers a page gets over its own WebSocket, and for a loading line or countdown the site shows. |
 | `browser_resume` `{timeout_s?}` | After a result said `NEEDS A PERSON`: wait (default 300 s) until you have dealt with the page, then return it. With `PILOTFISH_CONNECT`, it also waits for your browser to be reachable (remote debugging on, Allow chosen) and attaches. |
 | `browser_page_tool` `{tool, arguments?}` | Call a tool the page itself offers through [WebMCP](https://webmachinelearning.github.io/webmcp/), as listed on the `PAGE TOOLS` line of its snapshot: the site's own way to do a step (a search, a booking step), often one call where clicks take several. Returns the tool's answer and what changed. In the tool list only once a page offers tools (your client is told the list changed). A form tool that only fills its form leaves the submit to `browser_click`. |
 | `browser_search` `{query, max_results?, site?}` | Search the web without the browser: a numbered list of title, address and snippet (up to 10, default 10; `site` keeps one site's results). It asks [Keenable](https://docs.keenable.ai)'s search API, without a key by default (a shared limit per IP address, 1,000 searches an hour); `KEENABLE_API_KEY` uses your own. Not listed when `PILOTFISH_SEARCH=0`, or by default when `PILOTFISH_ALLOWED_HOSTS` is set (then only those sites' results when turned on). A query holding a configured secret's value is refused. |
@@ -341,6 +355,7 @@ model providers.
 - Source: [gAI-ventures/pilotfish-ai](https://github.com/gAI-ventures/pilotfish-ai/tree/main/packages/mcp) on GitHub.
   This package is published from there, with npm provenance.
 - Issues: [github.com/gAI-ventures/pilotfish-ai/issues](https://github.com/gAI-ventures/pilotfish-ai/issues).
+- Pull requests are merged there too. Found a page it cannot get through? [Break the fish](https://github.com/gAI-ventures/pilotfish-ai/tree/main/reef).
 
 ## License
 

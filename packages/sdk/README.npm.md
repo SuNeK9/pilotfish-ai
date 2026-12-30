@@ -1,5 +1,9 @@
 # pilotfish SDK for TypeScript and JavaScript
 
+[![pilotfish: a browser for your agent, in half the steps](https://raw.githubusercontent.com/gAI-ventures/pilotfish-ai/main/assets/readme/hero.svg)](https://pilotfish.gai.ventures)
+
+**[pilotfish.gai.ventures](https://pilotfish.gai.ventures)** · [Docs](https://pilotfish.gai.ventures/docs/sdk) · [REST API](https://pilotfish.gai.ventures/docs/api) · [GitHub](https://github.com/gAI-ventures/pilotfish-ai)
+
 Browser tasks from code, two ways, with the same names in TypeScript and [Python](https://pypi.org/project/pilotfish-ai/) (`pip install pilotfish-ai`):
 
 - **Hosted** (`Pilotfish`): send a whole web task to pilotfish's cloud browser and get the answer back. pilotfish
@@ -94,7 +98,7 @@ await pf.tasks.run({ task: "Compare the three cheapest 65-inch TVs on example.co
 Also: `get`, `list` (one page) and `iterate` (all pages), `events`, `pause` / `resume` (take the browser and hand it
 back), `rerun`, `thread` (the whole session), `files` and `downloadFile`, `frames`, `replayMp4`, `deleteSession`.
 Each task has `source`, how it was started: `sdk_ts` for this SDK's, `sdk_python`, `api`, `app`, `mcp`, `schedule`,
-`batch`, or `unknown` for one from before pilotfish recorded it; `list({ source })` lists only those.
+`batch`, `connector`, `errand`, or `unknown` for one from before pilotfish recorded it; `list({ source })` lists only those.
 
 ### Structured output
 
@@ -152,7 +156,7 @@ Saved tasks and schedules live in your Personal project (a person's own key); an
 ### Connectors and errands
 
 A connector is a site's typed tools: each runs fixed browser steps as your account on the site, with no model, and
-returns typed data (pilotfish's own for Reddit and LinkedIn; your own through the REST API). An errand chains tools
+returns typed data (pilotfish's own for Reddit and LinkedIn; your own in the app or through the REST API). An errand chains tools
 and tasks, one step's output feeding the next, on demand or on a schedule. A connector is on for you once you test it: every tool run once as your account (reads for real, writes as a dry run) and passed, in the app (Connectors → Test and enable) or with `POST /connectors/<slug>/tests`; until then its calls are refused with `connector_not_enabled`.
 
 ```ts
@@ -253,8 +257,8 @@ A 429 is retried after its `retryAfterS` (it refused before anything was made, s
 
 ### Webhooks
 
-`job.needs_input`, `job.finished`, `job.question_withdrawn`, `identity.login_saved` and `batch.finished` are signed
-with your org's webhook secret (Org settings):
+`job.needs_input`, `job.finished`, `job.question_withdrawn`, `identity.login_saved`, `batch.finished`,
+`errand.run.finished`, `errand.run.waiting` and `connector.tool.status` are signed with your org's webhook secret (Org settings):
 
 ```ts
 import { parseWebhook } from "@gaiventures/pilotfish";

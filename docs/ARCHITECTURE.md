@@ -11,6 +11,13 @@ your agent  ->  packages/mcp  ->  packages/agent  ->  packages/perception  ->  p
 
 ## One action, step by step
 
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="../assets/readme/loop-dark-phone.svg">
+  <source media="(max-width: 600px)" srcset="../assets/readme/loop-light-phone.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/loop-dark.svg">
+  <img alt="Look, act, prove, and the next step" src="../assets/readme/loop-light.svg" width="100%">
+</picture>
+
 1. The agent calls a tool, for example `browser_click` with `ref: "e12"`.
 2. **Policy** decides whether it may run. A step that looks irreversible needs the person's yes.
 3. The **ref** is resolved to a live element. If the page replaced it, pilotfish finds the same element again or refuses. It never guesses.

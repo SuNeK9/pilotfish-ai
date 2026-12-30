@@ -1,6 +1,6 @@
 {
   "name": "@gaiventures/pilotfish",
-  "version": "0.1.0",
+  "version": "0.1.38",
   "title": "pilotfish SDK",
   "description": "Browser automation SDK: run AI browser-agent tasks in pilotfish's cloud, or drive Chrome locally."
 }
