@@ -617,6 +617,11 @@ export interface AgentOptions {
    */
   onGreeted?: (e: { site: string; host: string }) => void | Promise<void>;
   /**
+   * Whether the browser started with a saved session for `site`. When the first page a run sees there asks to sign in,
+   * the site's home page is looked at before that session is taken for lost: some pages ask every time (`homeLook`).
+   */
+  savedSession?: (site: string) => boolean;
+  /**
    * The task's site works by place (the start-context step's `byPlace`, read when asked: it may arrive after the run
    * starts). Then the first search waits until the run has set the site's delivery address or location (`placeGate`).
    */
@@ -1113,6 +1118,8 @@ export type StepEvent =
       signIn?: { ways: SignInWay[]; providers: string[]; choices?: string[] };
       /** A sign-in asked by a page of a site that still shows the person signed in on others (`stillShownIn`): the session is not lost. */
       stillSignedIn?: boolean;
+      /** A sign-in asked by the first page seen of a site with a saved session, whose home page did not say either way (`homeLook`). */
+      sessionUnclear?: boolean;
     }
   | { type: "action"; name: ToolName; input: Record<string, unknown>; target?: TargetDesc; urlBefore: string; urlAfter: string; evidence?: ActionEvidence }
   /** A site answered the same failure message `times` times after reloads or redone steps; the model was told to stop retrying it. */
@@ -1603,6 +1610,11 @@ export interface RunShared {
   greetedAt?: Map<string, string>;
   /** Sites showing the person signed in, by the page that last did, until one shows they are not (`stillShownIn`). */
   shownIn?: Map<string, string>;
+  /** Sites a page of this run was read on without a sign-in or check in the way, and those whose home page was looked at (`homeLook`). */
+  siteRead?: Set<string>;
+  homeLooked?: Set<string>;
+  /** Of those, the ones whose home page said nothing of the session, until a page shows it (`stillShownIn`). */
+  sessionUnclear?: Set<string>;
   /** An input action (a click, typing, a form, a page's own tool) was taken in this run: data read before it may be out of date. */
   acted?: boolean;
   /** Each site's sign-in in this run (the way chosen, the identifier typed, a code on its way): `SignInFlows`. */
@@ -8178,8 +8190,9 @@ export class Agent {
    * how many pages do, is no evidence (a settings page always asks): the host keeps the saved sign-in. 30 Dec, a real
    * run: a 2 s wait on such a page read as a second ask, and the sign-in the run was using was marked expired.
    */
-  private stillShownIn(category: string, host: string): { stillSignedIn?: true } {
-    return category === "login" && this.shared.shownIn?.has(siteOf(host)) ? { stillSignedIn: true } : {};
+  private stillShownIn(category: string, host: string): { stillSignedIn?: true; sessionUnclear?: true } {
+    if (category !== "login") return {};
+    return this.shared.shownIn?.has(siteOf(host)) ? { stillSignedIn: true } : this.shared.sessionUnclear?.has(siteOf(host)) ? { sessionUnclear: true } : {};
   }
 
   /** The page the run was opening is the one that showed the person signed in, and a sign-in came instead: signed out. */
@@ -8189,6 +8202,59 @@ export class Agent {
     if (!was || (page(this.goingTo ?? this.callInput["url"]) !== was && page(this.page.url) !== was)) return;
     this.shared.shownIn?.delete(site);
     this.shared.greeted?.delete(site);
+  }
+
+  /**
+   * The first page a run sees on a site asks to sign in, though the browser holds a saved session there: a security or
+   * settings page asks every time, so this one page is no evidence. The site's home page is looked at, once a site. It
+   * shows the person signed in: settled, and the run goes on from there (`out`). It asks to sign in or offers to: signed
+   * out, as the page said. Neither (a check, not loaded, says nothing): `sessionUnclear`, and the host marks nothing.
+   * In both of those, back to the page that asked, handled as ever (`read`).
+   */
+  private async homeLook(c: Interruption, at: string, host: string): Promise<{ out: { note: string; snap: Snapshot } } | { read: PageRead } | null> {
+    const site = siteOf(host);
+    if (!this.opts.savedSession?.(site) || this.shared.siteRead?.has(site) || this.shared.homeLooked?.has(site) || this.signingIn.has(site) || this.excludedHost(host) || this.stopRequest) return null;
+    if (c.signals.some((s) => s.startsWith("re-authentication step"))) return null;
+    // The address the run opened, when it is this site's (the sign-in page it led to is often another address).
+    const opened = this.callInput["url"];
+    const asked = typeof opened === "string" && /^https?:/i.test(opened) && siteOf(safeHost(opened)) === site ? opened : at;
+    let home: string;
+    try {
+      home = `${new URL(asked).origin}/`;
+    } catch {
+      return null;
+    }
+    (this.shared.homeLooked ??= new Set()).add(site);
+    if (asked.split("#")[0] === home) return null;
+    const open = async (url: string): Promise<PageRead> => {
+      await this.page.navigate(url);
+      await this.page.settle({ fast: true }).catch(() => undefined);
+      await this.page.waitForContent(3_000).catch(() => false);
+      return readPage(this.page, await captureSnapshot(this.page, { viewportBand: 1, ...(this.lastSnapshot ? { previous: this.lastSnapshot } : {}) }));
+    };
+    const read = await open(home).catch(() => null);
+    const nodes = read?.state === "known" && read.result.category === "none" && siteOf(safeHost(this.page.url)) === site ? read.snap.nodes : [];
+    const hello = nodes.map((n) => (n.visible ? (n.name || n.text || "").trim() : "")).find((t) => t && greetsSomeone(t));
+    if (read && hello && !stillSigningIn(nodes)) {
+      (this.shared.siteRead ??= new Set()).add(site);
+      this.greeted(safeHost(this.page.url), clip(hello, 40), read.snap);
+      (this.shared.askedAgain ??= new Set()).add(site);
+      this.shared.reaskLeft = { site };
+      this.opts.onStep?.({ type: "interruption", category: c.category, vendor: c.vendor, needs: c.needs, handled: "left_to_model", host, signals: c.signals.slice(0, 8), ...this.stillShownIn(c.category, host) });
+      return {
+        out: {
+          note:
+            `${this.secrets.scrub(safePath(asked))} on ${host} asks to sign in again, but the site's home page shows the person signed in ("${this.secrets.scrub(clip(hello, 40))}"): that session is still there, and only that page asks. The system opened the home page, shown now. ` +
+            `Is what the task asks on this page, or on another page of the site? Then finish from those. Never sign in again only to confirm or double-check something. ` +
+            `Only if the task itself needs what that page holds, open it again and sign in there: that goes ahead.`,
+          snap: read.snap,
+        },
+      };
+    }
+    const out = read?.state === "known" && (read.result.category === "login" || (nodes.length > 0 && stillSigningIn(nodes)));
+    if (!out) (this.shared.sessionUnclear ??= new Set()).add(site);
+    const back = await open(asked).catch(() => null);
+    return back ? { read: back } : null;
   }
 
   private async checkInterruptionInner(snap: Snapshot): Promise<{ note: string; snap?: Snapshot }> {
@@ -8207,6 +8273,8 @@ export class Agent {
     if (c.category === "none") {
       const hello = cur.nodes.map((n) => (n.visible ? (n.name || n.text || "").trim() : "")).find((t) => t && greetsSomeone(t));
       const site = siteOf(safeHost(before.url || cur.url || this.page.url));
+      (this.shared.siteRead ??= new Set()).add(site);
+      if (hello || stillSigningIn(cur.nodes)) this.shared.sessionUnclear?.delete(site);
       if (hello) this.greeted(safeHost(before.url || cur.url || this.page.url), clip(hello, 40), cur);
       // Greets nobody and offers signing in: signed out by now.
       else if (this.shared.shownIn?.has(site) && stillSigningIn(cur.nodes)) this.shared.shownIn.delete(site), this.shared.greeted?.delete(site);
@@ -8342,6 +8410,15 @@ export class Agent {
       // A list of ways to verify, nothing sent yet: the model picks one now, and what it leads to is handed over.
       event("left_to_model");
       return { note: this.wayChoiceNote(host, c) };
+    }
+    if (c.category === "login") {
+      const home = await this.homeLook(c, at, host);
+      if (home && "out" in home) return home.out;
+      if (home?.read.state === "known") {
+        ({ result: c, input: before, snap: cur } = home.read);
+        this.lastSnapshot = cur;
+        if (c.category !== "login") return this.interruptionOn(c, before, cur).then((o) => ({ snap: cur, ...o }));
+      }
     }
     // One page of a site that showed the person signed in asks again (a security or settings page): not a lost session,
     // and not a reason to ask them for a code when the answer is on pages already read. Once a site, never during a sign-in.
