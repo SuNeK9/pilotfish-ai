@@ -74,7 +74,7 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
   const log: string[] = [];
   const posts: Array<{ path: string; body: Record<string, string> }> = [];
   /** The site's codes: each send makes a new one and cancels the one before (a resend pressed twice burns the first). */
-  const site = { sends: 0, code: "", signedIn: false, loc: false, ended: false };
+  const site = { sends: 0, code: "", signedIn: false, loc: false, ended: false, root: "" };
   const newCode = () => (site.code = String(240000 + ++site.sends * 1111).slice(0, 6));
   const page = (title: string, body: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><main style="width:480px;margin:40px auto">${body}</main></body></html>`;
   const read = (req: IncomingMessage) =>
@@ -86,7 +86,7 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
   const reset = () => {
     log.length = 0;
     posts.length = 0;
-    Object.assign(site, { sends: 0, code: "", signedIn: false, loc: false, ended: false });
+    Object.assign(site, { sends: 0, code: "", signedIn: false, loc: false, ended: false, root: "" });
   };
 
   beforeAll(async () => {
@@ -180,6 +180,15 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
         // Greets the account it remembers, signed out: the sign-in is still offered.
         case "/both":
           return html(page("Shop", `<header>Hello, Ada <a href="/login">Sign in</a></header><h1>Desks</h1>`));
+        // The home page, as `root` says: greeting the person, offering to sign in, asking to, both at once, a check, or not answering.
+        case "/":
+          if (site.root === "in") return html(page("Shop", `<header><a href="/me">Hello, Ada</a></header><h1>Desks</h1>`));
+          if (site.root === "out") return html(page("Shop", `<header><a href="/login">Sign in</a></header><h1>Desks</h1><p>Oak desk</p>`));
+          if (site.root === "both") return html(page("Shop", `<header>Hello, Ada <a href="/login">Sign in</a></header><h1>Desks</h1>`));
+          if (site.root === "asks") return go("/me/billing");
+          if (site.root === "check") return go("/puzzle");
+          if (site.root === "down") return void req.socket.destroy();
+          break;
         case "/me/out":
           return html(page("Shop", `<header><a href="/login">Sign in</a></header><h1>Desks</h1><p>Oak desk</p>`));
         case "/me/security":
@@ -483,6 +492,69 @@ describe.skipIf(!E2E)("the harness-owned sign-in (scripted model)", () => {
         await p.close();
       }
   }, 240_000);
+
+  it("a run whose first page asks to sign in, with a saved session: the home page is looked at once, and only it can say the session is lost", async () => {
+    type Turn = Array<{ name: string; input: Record<string, unknown> }>;
+    const go = (path: string): Turn => [{ name: "navigate", input: { url: `${origin}${path}` } }];
+    // The home page, whether the browser holds a saved session, what each sign-in event says of it, and the page the run is left on.
+    const cases: Array<[string, boolean, string, string]> = [
+      ["in", true, "still", "/"],
+      ["out", true, "lost", "/me/security"],
+      ["both", true, "lost", "/me/security"],
+      ["asks", true, "lost", "/me/security"],
+      ["", true, "unclear", "/me/security"],
+      ["check", true, "unclear", "/me/security"],
+      ["down", true, "unclear", "/me/security"],
+      ["in", false, "lost", "/me/security"],
+    ];
+    for (const login of [false, true])
+      for (const [root, saved, want, left] of cases) {
+        reset();
+        site.root = root;
+        const what = `home "${root}", saved session ${saved}, saved login ${login}`;
+        const p = await browser.newPage();
+        const says: string[] = [];
+        const asked: string[] = [];
+        let at = "";
+        const { client, seen } = scripted((_s, turn) => {
+          if (turn === 1) at = p.url;
+          return turn === 0 ? go("/me/security") : done("Ada");
+        });
+        await agentFor(p, client, {
+          ...(login ? { secrets: { acct_user: { value: "ada@example.com", allowedHosts: ["127.0.0.1"] } } } : {}),
+          savedSession: () => saved,
+          onIntervention: async (req: InterventionRequest) => (asked.push(req.category), { status: "cancel" as const }),
+          onStep: (e: { type: string; category?: string; stillSignedIn?: boolean; sessionUnclear?: boolean }) => void (e.type === "interruption" && e.category === "login" && says.push(e.stillSignedIn ? "still" : e.sessionUnclear ? "unclear" : "lost")),
+        } as never).run("tell me the name on my account");
+        expect(says.length, what).toBeGreaterThan(0);
+        expect(new Set(says), what).toEqual(new Set([want]));
+        expect(at, what).toBe(`${origin}${left}`);
+        expect(asked, what).toEqual([]);
+        expect(seen.some((s) => /the site's home page shows the person signed in/.test(s)), what).toBe(want === "still");
+        await p.close();
+      }
+  }, 240_000);
+
+  it("the page that needs a sign-in is opened again after the home page: the sign-in goes ahead; a page read first needs no home look", async () => {
+    const go = (path: string) => [{ name: "navigate", input: { url: `${origin}${path}` } }];
+    const ask = [{ name: "ask_user", input: { kind: "login", question: "Please sign in." } }];
+    for (const first of ["/me/security", "/idle"]) {
+      reset();
+      site.root = "in";
+      const p = await browser.newPage();
+      const asked: string[] = [];
+      const urls: string[] = [];
+      const { client, seen } = scripted((_s, turn) => (urls.push(p.url), turn === 0 ? go(first) : turn === 1 ? go("/me/security") : turn === 2 ? ask : done("Ada")));
+      await agentFor(p, client, {
+        savedSession: () => true,
+        onIntervention: async (req: InterventionRequest) => (asked.push(req.category), { status: "cancel" as const }),
+      }).run("change the phone number on my account");
+      expect(urls[2], first).toBe(`${origin}/me/security`);
+      expect(asked, first).toEqual(["login"]);
+      expect(seen.some((s) => /the site's home page shows the person signed in/.test(s)), first).toBe(first === "/me/security");
+      await p.close();
+    }
+  }, 90_000);
 
   it("giving up because the one page asks again: sent there once; a finished answer, or no way to sign in, is taken as it is", async () => {
     const give = (success: boolean) => [{ name: "done", input: { success, result: "That page asks to sign in." } }];

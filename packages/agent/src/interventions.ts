@@ -25,6 +25,8 @@ export interface InterventionRequest {
   url: string;
   /** A sign-in asked by a page of a site that still shows the person signed in on others: their session has not expired. */
   stillSignedIn?: true;
+  /** The first page seen of a site with a saved session asks to sign in, and the site's home page did not say either way: not known to be lost. */
+  sessionUnclear?: true;
   host: string;
   title: string;
   /** One-line explanation for the person. */
